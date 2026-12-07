@@ -1,0 +1,13 @@
+# Owner: C. Zeek on the server, capturing on the VM network interface.
+# Usage: ZEEK_IFACE=vboxnet0 docker compose up   (logs appear in ./logs as JSON)
+# Not tested at scaffold time: C verifies this on day 1.
+services:
+  zeek:
+    image: zeek/zeek:latest
+    network_mode: host
+    cap_add: [NET_RAW, NET_ADMIN]
+    working_dir: /logs
+    volumes:
+      - ./zeek/local.zeek:/scripts/local.zeek:ro
+      - ./logs:/logs
+    command: zeek -i ${ZEEK_IFACE:-vboxnet0} /scripts/local.zeek

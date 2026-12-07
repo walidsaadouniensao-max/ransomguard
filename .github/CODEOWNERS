@@ -1,0 +1,8 @@
+# Replace the placeholders with your real GitHub usernames, uncomment, and turn on
+# "Require review from Code Owners" in the branch protection rules for main.
+#
+# /common/       @member-a @member-b @member-c
+# /config.yaml   @member-a @member-b @member-c
+# /response/ /ml/ /eval/                @member-a
+# /agent/ /simulator/ /deploy/          @member-b
+# /netsensor/ /engine/ /dashboard/      @member-c

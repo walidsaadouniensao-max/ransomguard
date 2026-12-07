@@ -1,0 +1,3 @@
+{"host_ip": "192.168.56.101", "window_start": 1765000010.0, "window_end": 1765000020.0,
+ "smb_write_ops": 240, "smb_rename_ops": 118, "smb_delete_ops": 118, "smb_distinct_files": 118,
+ "smb_bytes": 52428800, "dns_queries": 3, "dns_nxdomain_ratio": 0.0, "new_dst_ips": 0}

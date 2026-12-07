@@ -1,0 +1,14 @@
+[Unit]
+Description=RansomGuard host agent
+After=network-online.target
+
+[Service]
+User=root
+WorkingDirectory=/opt/ransomguard
+Environment=RG_TOKEN=change-me
+ExecStart=/opt/ransomguard/.venv/bin/python -m agent.main
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

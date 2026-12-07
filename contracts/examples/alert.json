@@ -1,0 +1,7 @@
+{"alert_id": "a-0001", "host_id": "victim-ubuntu", "window_start": 1765000010.0, "risk": 0.93,
+ "level": "CRITICAL", "host_rule_score": 0.98, "net_rule_score": 0.84, "ml_score": 0.91,
+ "reasons": ["canary_hits>=1", "ext_changes>=20", "smb_rename_ops>=20"],
+ "target": {"pid": 4242, "create_time": 1765000000.5, "name": "python3", "exe": "/usr/bin/python3",
+   "cmdline": ["python3", "simulator/ransim.py", "--root", "testlab/"], "username": "victim",
+   "write_bytes": 52428800, "files_touched": 300},
+ "status": "open"}

@@ -1,0 +1,57 @@
+# RansomGuard configuration. Changes need a PR approved by both other members.
+# Secrets: set RG_TOKEN in the environment instead of committing a real token.
+
+windows:
+  seconds: 10                 # contract C11
+
+engine:
+  url: "http://127.0.0.1:8000"
+  token: "change-me"          # sent as X-RG-Token on every call
+  db_path: "engine/ransomguard.db"
+  poll_seconds: 1             # how often the agent asks for actions
+
+hosts:                        # contract C4: joins HostFeatures (host_id) with NetFeatures (IP)
+  victim-ubuntu:
+    ips: ["192.168.56.101"]
+    os: linux
+
+agent:
+  host_id: "victim-ubuntu"
+  watch_dirs: ["/home/victim/testlab", "/mnt/share"]
+  canary_names: [".~budget_2026.xlsx", "000_contracts.docx"]
+  skip_entropy_ext: [".zip", ".7z", ".gz", ".jpg", ".png", ".mp4", ".pdf"]
+  entropy_threshold: 7.5
+
+netsensor:
+  zeek_log_dir: "netsensor/logs"
+  smb_share_dir: "/srv/share"
+
+rules:                        # tuned on day 5 with the benign scenarios
+  host:
+    canary_hits:         {min: 1,   score: 0.95}
+    ransom_note_seen:    {min: 1,   score: 0.60}
+    ext_changes:         {min: 20,  score: 0.60}
+    high_entropy_writes: {min: 15,  score: 0.50}
+    files_modified:      {min: 100, score: 0.30}
+  net:
+    smb_rename_ops:     {min: 20, score: 0.60}
+    smb_write_ops:      {min: 50, score: 0.40}
+    smb_distinct_files: {min: 40, score: 0.40}
+    dns_nxdomain_ratio: {min: 0.5, score: 0.20}
+
+fusion:
+  w_host: 0.5
+  w_net: 0.2
+  w_ml: 0.3
+  both_bonus: 0.2             # if host_rules >= 0.5 and net_rules >= 0.5
+  medium: 0.4
+  high: 0.7
+
+ml:
+  model_dir: "ml/model"
+
+response:
+  quarantine_dir: "quarantine"
+  protected_processes: [systemd, sshd, Xorg, gnome-shell, dockerd]
+  interpreters: [python, python3, bash, sh, node, perl]
+  isolation_auto_release_seconds_in_tests: 30

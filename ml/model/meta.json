@@ -1,0 +1,4 @@
+{"feature_order": ["files_modified", "files_created", "files_deleted", "files_renamed", "ext_changes",
+  "distinct_dirs", "bytes_written", "mean_write_entropy", "high_entropy_writes"],
+ "transform": "log1p+standard", "thr_low": 0.0, "thr_high": 1.0,
+ "trained_on": "stub (day 1)", "sklearn_version": "1.5.0"}

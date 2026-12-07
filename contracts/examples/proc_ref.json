@@ -1,0 +1,3 @@
+{"pid": 4242, "create_time": 1765000000.5, "name": "python3", "exe": "/usr/bin/python3",
+ "cmdline": ["python3", "simulator/ransim.py", "--root", "testlab/"], "username": "victim",
+ "write_bytes": 52428800, "files_touched": 300}

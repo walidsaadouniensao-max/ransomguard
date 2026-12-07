@@ -1,0 +1,9 @@
+{"host_id": "victim-ubuntu", "window_start": 1765000010.0, "window_end": 1765000020.0,
+ "files_modified": 120, "files_created": 118, "files_deleted": 118, "files_renamed": 0,
+ "ext_changes": 118, "distinct_dirs": 6, "bytes_written": 52428800,
+ "mean_write_entropy": 7.9, "high_entropy_writes": 18, "canary_hits": 1,
+ "ransom_note_seen": true,
+ "top_procs": [{"pid": 4242, "create_time": 1765000000.5, "name": "python3", "exe": "/usr/bin/python3",
+   "cmdline": ["python3", "simulator/ransim.py", "--root", "testlab/"], "username": "victim",
+   "write_bytes": 52428800, "files_touched": 300}],
+ "agent_version": "0.1.0"}

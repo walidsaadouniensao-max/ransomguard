@@ -1,0 +1,2 @@
+{"ts": 1765000021.0, "host_id": "victim-ubuntu", "alert_id": "a-0001", "kind": "alert_raised",
+ "summary": "CRITICAL alert, risk 0.93", "data": {"risk": 0.93}}

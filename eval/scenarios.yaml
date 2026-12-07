@@ -1,0 +1,12 @@
+# Owner: A. Evaluation scenarios (3 runs each). Restore the VM snapshot before each run.
+benign:
+  - {name: office,   cmd: "python simulator/benign.py --profile office"}
+  - {name: compress, cmd: "python simulator/benign.py --profile compress"}
+  - {name: backup,   cmd: "python simulator/benign.py --profile backup"}
+  - {name: apt_upgrade, cmd: "sudo apt upgrade -y"}
+attacks:
+  - {name: fast,         cmd: "python simulator/ransim.py --mode fast"}
+  - {name: slow,         cmd: "python simulator/ransim.py --mode slow --delay 2"}
+  - {name: smb,          cmd: "python simulator/ransim.py --mode smb"}
+  - {name: intermittent, cmd: "python simulator/ransim.py --mode intermittent"}
+runs_per_scenario: 3
