@@ -1,0 +1,3 @@
+{"ts":1765000011.00,"uid":"C1","id.orig_h":"192.168.56.101","id.orig_p":50001,"id.resp_h":"192.168.56.1","id.resp_p":445,"proto":"tcp","orig_bytes":50000,"resp_bytes":900}
+{"ts":1765000014.00,"uid":"C3","id.orig_h":"192.168.56.101","id.orig_p":50003,"id.resp_h":"203.0.113.9","id.resp_p":443,"proto":"tcp","orig_bytes":10,"resp_bytes":10}
+{"ts":1765000016.00,"uid":"C4","id.orig_h":"192.168.56.101","id.orig_p":50004,"id.resp_h":"203.0.113.9","id.resp_p":443,"proto":"tcp","orig_bytes":10,"resp_bytes":10}
