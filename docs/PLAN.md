@@ -87,6 +87,56 @@ ransomguard/
 └── tests/             # everyone: unit/ + contract/ + e2e/
 ```
 
+### File reference
+
+| File | Owner | What it does | Day |
+|---|---|---|---|
+| `common/schemas.py` | All | Pydantic models for every contract (HostFeatures, ProcRef, NetFeatures, Alert, Action, ActionResult, TimelineEvent) | 1 |
+| `common/config.py` | All | Loads and validates `config.yaml`, gives every module the same settings | 1 |
+| `common/timeutil.py` | All | `now_utc()` and `window_start(ts)`, so everyone uses the same UTC 10 s windows | 1 |
+| `contracts/examples/*.json` | All | One valid example per schema, used by the contract tests and the API stub | 1 |
+| `config.yaml` | All | Watched dirs, thresholds, rule scores, fusion weights, engine URL, token, host↔IP map, protected processes | 1 |
+| `agent/collector_fs.py` | B | watchdog observer: puts file create/modify/delete/rename events on a queue | 1-2 |
+| `agent/collector_proc.py` | B | psutil sampler every 1 s: per-process write-byte deltas, exe, cmdline, user | 2 |
+| `agent/canary.py` | B | Places hidden decoy files, re-creates them, flags any event on them | 2 |
+| `agent/features.py` | B | Turns events + process samples into one `HostFeatures` per 10 s window (counts, entropy, canary hits, top writers). **The only feature code, also used for ML training** | 2-3 |
+| `agent/client.py` | B | Talks to the engine API: posts features and timeline events, polls actions, keeps a retry queue on disk | 3 |
+| `agent/main.py` | B | Agent entry point: window loop, canary fast path (local suspend), action poll loop → executor | 3-4 |
+| `simulator/ransim.py` | B | Safe ransomware simulator: encrypts dummy files in `testlab/` only (fast / slow / smb / intermittent), ransom note, `--decrypt` | 1 |
+| `simulator/benign.py` | B | Normal-activity generator: office edits, 7-Zip/tar, rsync backup, bulk copy | 1 |
+| `deploy/ransomguard-agent.service` | B | systemd unit to run the agent as root with auto-restart (Ubuntu) | 4 |
+| `deploy/install_windows.ps1` | B | Installs the agent as a SYSTEM service on Windows | 5-6 |
+| `response/safety.py` | A | Refuses dangerous actions: protected/system processes, the agent itself, stale PID (create_time mismatch), interpreters | 1 |
+| `response/actions_linux.py` | A | suspend / resume / kill via psutil, isolate / release via nftables | 1-2 |
+| `response/actions_windows.py` | A | Same functions for Windows: psutil + `netsh advfirewall` | 4 |
+| `response/quarantine.py` | A | Collects evidence (process.json, hash, files touched), moves the binary or script to `quarantine/<alert_id>/`, locks it; can restore it | 2 |
+| `response/isolate.py` | A | OS-independent wrapper: isolate the host except the engine IP, and release it | 2 |
+| `response/executor.py` | A | `execute(Action) -> ActionResult`: dispatches by OS, always through safety.py | 3 |
+| `ml/record_baseline.py` | A | Runs B's features.py in record mode and writes normal-activity HostFeatures to JSONL | 2 |
+| `ml/train_iforest.ipynb` | A | Trains the Isolation Forest on normal data, calibrates thresholds, exports the model | 3 |
+| `ml/scorer.py` | A | `Scorer(model_dir).score(HostFeatures) -> float` in [0, 1]; stub returning 0.0 on day 1 | 1 → 3 |
+| `ml/model/iforest.joblib` + `meta.json` | A | Trained model + feature order, transform, thresholds, sklearn version | 3 |
+| `ml/clear_experiment.ipynb` | A | Stretch: supervised model on a CLEAR subset (I/O-rate features) | 6 |
+| `netsensor/docker-compose.yml` | C | Runs Zeek live in Docker on the server's network interface | 1 |
+| `netsensor/zeek/local.zeek` | C | Zeek config: JSON logs, SMB and DNS analysers | 1 |
+| `netsensor/net_features.py` | C | Tails Zeek `smb_files`/`dns`/`conn` logs, builds `NetFeatures` per host IP and 10 s window | 2 |
+| `netsensor/main.py` | C | Network sensor entry point: runs net_features and posts to the engine | 2 |
+| `engine/api.py` | C | FastAPI server with every `/v1/*` route (stub on day 1, real on day 3) | 1 → 3 |
+| `engine/store.py` | C | SQLite tables: features, alerts, actions, timeline, allowlist | 2 |
+| `engine/rules.py` | C | Host and network rules from config, combined score + reasons | 3 |
+| `engine/fusion.py` | C | Combines rules + ML + correlation bonus into risk and level | 3 |
+| `engine/policy.py` | C | Turns a level into actions (suspend / kill / quarantine / isolate / auto-resume) and queues them | 3-4 |
+| `dashboard/app.py` | C | Streamlit: overview, alerts with Confirm / False positive / Release, attack timeline, evidence | 4-5 |
+| `eval/scenarios.yaml` | A | List of benign and attack test runs to execute | 5 |
+| `eval/run_eval.py` | A | Runs scenarios, pulls alerts/actions from the API, computes detection rate, FP/hour, time to detect/contain, files lost | 5 |
+| `eval/report_tables.ipynb` | A | Comparison tables and charts for the report | 6 |
+| `tests/unit/` | All | Unit tests for each module (each owner tests their own files) | 1-5 |
+| `tests/contract/` | All | Checks producers' output and consumers' input against the schemas and examples | 1-5 |
+| `tests/e2e/` | All | Full scenario: simulator → alert → automatic response → dashboard | 4-5 |
+| `.github/workflows/ci.yml` | C | Runs unit + contract tests on every PR | 1 |
+| `requirements.txt` | All | pydantic, fastapi, uvicorn, requests, watchdog, psutil, cryptography, scikit-learn, joblib, pandas, streamlit, pytest | 1 |
+| `README.md` | All | How to install the lab, run each component and reproduce the results | 7 |
+
 ## 4. Shared contracts: where your work joins up
 
 All the schemas live in `common/schemas.py` (pydantic v2), and each one has an example in `contracts/examples/`. **The producer's tests must validate their output against the schema, and the consumer's tests must load the example.** That is how we catch mismatches before integration.
