@@ -1,0 +1,5 @@
+{"ts":1765000012.00,"uid":"D1","id.orig_h":"192.168.56.101","id.resp_h":"8.8.8.8","id.resp_p":53,"query":"a.example","rcode_name":"NOERROR"}
+{"ts":1765000013.00,"uid":"D2","id.orig_h":"192.168.56.101","id.resp_h":"8.8.8.8","id.resp_p":53,"query":"bad1.example","rcode_name":"NXDOMAIN"}
+{"ts":1765000014.00,"uid":"D3","id.orig_h":"192.168.56.101","id.resp_h":"8.8.8.8","id.resp_p":53,"query":"bad2.example","rcode_name":"NXDOMAIN"}
+{"ts":1765000015.00,"uid":"D4","id.orig_h":"192.168.56.101","id.resp_h":"8.8.8.8","id.resp_p":53,"query":"b.example"}
+{"ts":1765000016.00,"uid":"D5","id.orig_h":"192.168.56.101","id.resp_h":"8.8.8.8","id.resp_p":53,"query":"c.example","rcode_name":"NOERROR"}

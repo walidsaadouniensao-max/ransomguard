@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from common.config import load_config
-from engine.api import app
+from engine.stub_api import app
 
 client = TestClient(app)
 EX = Path(__file__).resolve().parents[2] / "contracts" / "examples"

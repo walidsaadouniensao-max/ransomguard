@@ -1,0 +1,21 @@
+# Owner: C. Samba share for the lab. Merge into /etc/samba/smb.conf, then:
+#   sudo systemctl restart smbd
+#
+# Add these lines to the [global] section so the share is reachable ONLY from the VM network
+# (the server is your real machine, do not expose the share to your normal network):
+#   interfaces = lo vboxnet0
+#   bind interfaces only = yes
+#   server min protocol = SMB2
+#
+# Do NOT turn on SMB encryption (smb encrypt = required): Zeek could no longer read the file
+# names and write operations, and the network features would all be zero.
+
+[share]
+   path = /srv/share
+   browseable = yes
+   read only = no
+   valid users = rgshare
+   force user = rgshare
+   create mask = 0664
+   directory mask = 2775
+   smb encrypt = off
