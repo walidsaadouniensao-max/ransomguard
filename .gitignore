@@ -12,3 +12,4 @@ quarantine/
 testlab/
 netsensor/logs/
 *.pcap
+benignlab/
