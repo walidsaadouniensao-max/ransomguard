@@ -54,7 +54,7 @@ def init_lab(root: Path, files: int, seed: int) -> Path:
     """Create root + marker + a corpus of dummy documents. Returns the corpus dir."""
     if root.exists():
         m = root / MARKER
-        marked = m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT
+        marked = m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT   
         if not marked and any(root.iterdir()):
             raise PathGuardError(f"{root} is not empty and has no benign marker; refusing.")
     root.mkdir(parents=True, exist_ok=True)
