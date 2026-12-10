@@ -23,6 +23,7 @@ Notes:
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -45,37 +46,61 @@ def _under(path: str, roots: list[str]) -> bool:
 
 
 class ProcSampler:
-    def __init__(self, watch_dirs: Optional[list[str]] = None, open_files_top: int = 5,
+    """Cheap sampler: each call only reads (pid, create_time, io_counters) for all
+    processes; name/exe/cmdline/username are fetched once per process, and only for
+    processes that wrote something. That keeps one sample well under 0.5 s on
+    Windows, so a ransomware that lives ~2 s is still seen several times."""
+
+    def __init__(self, watch_dirs: Optional[list[str]] = None, open_files_top: int = 3,
                  exclude_pids: Optional[set[int]] = None) -> None:
         self.roots = [os.path.normcase(str(Path(d).expanduser().resolve())) for d in (watch_dirs or [])]
         self.open_files_top = open_files_top
         self.exclude = exclude_pids if exclude_pids is not None else {os.getpid()}
         self._prev: dict[tuple[int, float], int] = {}
+        self._meta: dict[tuple[int, float], dict] = {}
+        self._last: Optional[float] = None  # start time of the previous sample
+        self.last_duration = 0.0
+
+    def _metadata(self, key, proc: psutil.Process) -> dict:
+        if key not in self._meta:
+            try:
+                self._meta[key] = proc.as_dict(["name", "exe", "cmdline", "username"])
+            except (psutil.Error, OSError):
+                self._meta[key] = {}
+        return self._meta[key]
 
     def sample(self) -> list[ProcRef]:
+        started = time.time()
         current: dict[tuple[int, float], int] = {}
         out: list[tuple[ProcRef, psutil.Process]] = []
-        for proc in psutil.process_iter(ATTRS):
+        for proc in psutil.process_iter(["pid", "create_time", "io_counters"]):
             info = proc.info
             if info.get("pid") in self.exclude or info.get("create_time") is None:
                 continue
             key = (info["pid"], info["create_time"])
             total = _written(info.get("io_counters"))
             current[key] = total
-            if key not in self._prev:  # first time we see it: no delta yet
-                continue
-            delta = total - self._prev[key]
+            if key in self._prev:
+                delta = total - self._prev[key]
+            elif self._last is not None and info["create_time"] >= self._last - 2.0:
+                delta = total  # born since the last sample: everything it wrote is new
+            else:
+                continue       # already running at the first sample: no delta yet
             if delta <= 0:
                 continue
+            m = self._metadata(key, proc)
             out.append((ProcRef(
-                pid=info["pid"], create_time=info["create_time"], name=info.get("name") or "?",
-                exe=info.get("exe") or None, cmdline=list(info.get("cmdline") or []),
-                username=info.get("username"), write_bytes=delta, files_touched=0), proc))
+                pid=info["pid"], create_time=info["create_time"], name=m.get("name") or "?",
+                exe=m.get("exe") or None, cmdline=list(m.get("cmdline") or []),
+                username=m.get("username"), write_bytes=delta, files_touched=0), proc))
         self._prev = current
+        self._meta = {k: v for k, v in self._meta.items() if k in current}  # forget dead processes
+        self._last = started  # (create_time is only precise to ~1 s, hence the 2 s margin)
         out.sort(key=lambda t: t[0].write_bytes, reverse=True)
         if self.roots:
             for ref, proc in out[: self.open_files_top]:
                 ref.files_touched = self._open_files_under_roots(proc)
+        self.last_duration = time.time() - started
         return [ref for ref, _ in out]
 
     def _open_files_under_roots(self, proc: psutil.Process) -> int:

@@ -1,14 +1,30 @@
+# RansomGuard host agent (Ubuntu victim VM). Owner: B.
+#
+# Install (in the VM, repo copied to /opt/ransomguard with its .venv):
+#   sudo mkdir -p /etc/ransomguard
+#   echo 'RG_TOKEN=<the engine token>' | sudo tee /etc/ransomguard/agent.env
+#   sudo chmod 600 /etc/ransomguard/agent.env
+#   sudo cp deploy/ransomguard-agent.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ransomguard-agent
+# Logs:   journalctl -u ransomguard-agent -f
+# Stop:   sudo systemctl stop ransomguard-agent   (SIGTERM, the agent stops cleanly)
+
 [Unit]
 Description=RansomGuard host agent
-After=network-online.target
+Wants=network-online.target
+After=network-online.target remote-fs.target
 
 [Service]
+Type=simple
 User=root
 WorkingDirectory=/opt/ransomguard
-Environment=RG_TOKEN=change-me
-ExecStart=/opt/ransomguard/.venv/bin/python -m agent.main
+EnvironmentFile=-/etc/ransomguard/agent.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/ransomguard/.venv/bin/python -m agent.main --poll-dir /mnt/share
 Restart=always
 RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=10
 
 [Install]
 WantedBy=multi-user.target
