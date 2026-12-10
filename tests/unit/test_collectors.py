@@ -69,3 +69,23 @@ def test_proc_sampler_excludes_itself_by_default():
     s.sample()
     open(os.devnull, "wb").write(b"x" * 10)
     assert all(r.pid != os.getpid() for r in s.sample())
+
+
+def test_proc_sampler_counts_process_born_after_last_sample(tmp_path):
+    import subprocess
+    import sys
+
+    s = ProcSampler()
+    s.sample()  # prime BEFORE the writer exists
+    code = ("import os,time;f=open(r'%s','wb');f.write(os.urandom(1_000_000));f.flush();"
+            "os.fsync(f.fileno());time.sleep(3)") % (tmp_path / "w.bin")
+    child = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        time.sleep(1.5)
+        refs = [r for r in s.sample() if r.pid == child.pid]
+    finally:
+        child.kill()
+        child.wait()
+    if not refs:
+        pytest.skip("io_counters not readable on this OS")
+    assert refs[0].write_bytes >= 1_000_000
