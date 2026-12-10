@@ -432,9 +432,16 @@ def run_decrypt(root: Path) -> dict:
             continue
         name = path.name[: -len(EXT_LOCKED)] if path.name.endswith(EXT_LOCKED) else path.name
         dst = guard(root, path.with_name(name))
-        dst.write_bytes(data)
+        # Rewrite in place, then rename. Opening an existing file with "wb" fails
+        # on Windows when it has the HIDDEN attribute (the agent's canaries).
+        with open(path, "r+b") as f:
+            f.write(data)
+            f.truncate()
         if dst != path:
-            path.unlink()
+            if os.name == "nt" and dst.exists():  # clear hidden/read-only before replacing
+                import ctypes
+                ctypes.windll.kernel32.SetFileAttributesW(str(dst), 0x80)  # FILE_ATTRIBUTE_NORMAL
+            os.replace(path, dst)  # also replaces a canary the agent re-created
         restored += 1
     for note in root.rglob(NOTE_NAME):
         if not _is_link(note):
@@ -510,6 +517,10 @@ def main(argv: list[str] | None = None) -> int:
         if a.generate_only:
             return 0
         r = run_attack(root, a.mode, a.delay, a.limit, a.avoid_canary)
+        if r["files"] == 0:
+            print("[ransim] nothing to encrypt: the lab is already encrypted. "
+                  f"Run: python simulator/ransim.py --root {root_arg} --decrypt", file=sys.stderr)
+            return 1
     except PathGuardError as e:
         print(f"[ransim] REFUSED: {e}", file=sys.stderr)
         return 2
