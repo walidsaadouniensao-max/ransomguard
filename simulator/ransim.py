@@ -336,7 +336,7 @@ def load_canary_names() -> set[str]:
     try:
         import yaml
 
-        with open(REPO_ROOT / "config.yaml") as f:
+        with open(REPO_ROOT / "config.yaml", encoding="utf-8") as f:
             return set(yaml.safe_load(f)["agent"]["canary_names"])
     except Exception:  # noqa: BLE001 - optional feature
         return set()
@@ -466,7 +466,7 @@ def log_run(log_path: str, row: dict) -> None:
     lp.parent.mkdir(parents=True, exist_ok=True)
     new = not lp.exists()
     cols = ["run_id", "mode", "start_ts", "end_ts", "files", "pid", "root"]
-    with open(lp, "a", newline="") as f:
+    with open(lp, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         if new:
             w.writeheader()
