@@ -39,8 +39,9 @@ ip -br addr                 # vérifier l'interface réservée au réseau isolé
 make engine                 # écoute uniquement sur 127.0.0.1:8000
 ```
 
-Dans un second terminal, lancer `make dashboard` (127.0.0.1:8501), puis le capteur après
-vérification de la configuration `engine.url`, `netsensor.zeek_log_dir` et `hosts.*.ips`.
+Dans un second terminal, lancer `make dashboard` (écoute sur `0.0.0.0:8501`; ouvrir
+`http://127.0.0.1:8501` sur l'hôte ou l'adresse LAN depuis un appareil autorisé), puis le
+capteur après vérification de `engine.url`, `netsensor.zeek_log_dir` et `hosts.*.ips`.
 Pour Zeek natif, avec Samba et une VM de test isolés et l'interface vérifiée :
 
 ```bash
