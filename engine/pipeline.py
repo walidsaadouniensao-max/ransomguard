@@ -28,6 +28,11 @@ W = WINDOW_SECONDS
 CONTAINING = {ActionType.suspend, ActionType.kill, ActionType.quarantine, ActionType.isolate}
 RELEASE_TYPES = (ActionType.resume.value, ActionType.release_quarantine.value,
                  ActionType.release_isolation.value)
+# Alerts the engine keeps working on: a confirmed alert is still an attack in progress.
+ACTIVE_STATUSES = (AlertStatus.open, AlertStatus.contained, AlertStatus.confirmed)
+# Timeline kinds that describe the attack itself; they are attached to the alert they lead to.
+SUSPICIOUS_KINDS = (TimelineKind.canary_hit.value, TimelineKind.burst.value,
+                    TimelineKind.rule_fired.value, TimelineKind.ml_anomaly.value)
 
 
 class Pipeline:
@@ -98,6 +103,16 @@ class Pipeline:
             for w in (nf.window_start - W, nf.window_start, nf.window_start + W):
                 self.evaluate(host_id, w)
 
+    def on_timeline(self, ev: TimelineEvent) -> None:
+        """Agent events (canary_hit, burst) come without an alert_id: attach them to the
+        host's active alert when there is one, so the alert timeline shows them."""
+        with self.lock:
+            if ev.alert_id is None and ev.kind.value in SUSPICIOUS_KINDS:
+                row = self.store.active_alert_row(ev.host_id, ev.ts - (self.active_windows + 1) * W)
+                if row is not None and ev.ts >= row["first_window"] - W:
+                    ev = ev.model_copy(update={"alert_id": row["alert"].alert_id})
+            self.store.add_timeline(ev)
+
     # ---------- evaluation ----------
     def evaluate(self, host_id: str, ws: float) -> None:
         with self.lock:
@@ -149,6 +164,8 @@ class Pipeline:
                 return
             calm = row["calm_windows"] + 1
             self.store.save_alert(row["alert"], row["last_window"], ws, calm, row["created_at"])
+            if row["alert"].status == AlertStatus.confirmed:
+                return                      # the analyst confirmed it: never auto-resume
             act = policy.maybe_resume(row["alert"], self._states(row["alert"].alert_id),
                                       calm, self.calm_needed, self.now())
             if act:
@@ -183,6 +200,9 @@ class Pipeline:
                 self._event(TimelineKind.alert_raised, host_id, alert.alert_id,
                             f"escalated to {new_level.value}, risk {alert.risk:.2f}",
                             {"risk": alert.risk, "level": new_level.value})
+        # rule_fired / canary_hit / ml_anomaly of this window (and agent events just before it)
+        # were written before the alert existed: link them so the alert timeline is complete.
+        self.store.attach_timeline(host_id, alert.alert_id, since=ws - W, kinds=SUSPICIOUS_KINDS)
         self._advance(alert)
 
     # ---------- agent side ----------
@@ -208,7 +228,7 @@ class Pipeline:
                          "ok": result.ok, "evidence_path": result.evidence_path},
                         ts=result.finished_at)
             alert = self.store.get_alert(action.alert_id)
-            if alert is not None and alert.status in (AlertStatus.open, AlertStatus.contained):
+            if alert is not None and alert.status in ACTIVE_STATUSES:
                 if (result.ok and action.type in CONTAINING and alert.status == AlertStatus.open):
                     self.store.set_alert_status(alert.alert_id, AlertStatus.contained.value)
                     alert = self.store.get_alert(alert.alert_id)
@@ -262,10 +282,18 @@ class Pipeline:
                         last_seq, isolated = r["seq"], False
         if isolated:
             return "isolated"
-        statuses = {a.status for a in self.store.list_alerts(host_id=host_id)}
+        alerts = self.store.list_alerts(host_id=host_id)
+        statuses = {a.status for a in alerts}
         if AlertStatus.contained in statuses:
             return "contained"
-        return "alert" if AlertStatus.open in statuses else "OK"
+        for a in alerts:                       # confirmed: contained once a step succeeded
+            if a.status == AlertStatus.confirmed and any(
+                    r["status"] == "done" and r["action"].type in CONTAINING
+                    for r in self.store.list_action_rows(a.alert_id)):
+                return "contained"
+        if statuses & {AlertStatus.open, AlertStatus.confirmed}:
+            return "alert"
+        return "OK"
 
     def hosts(self) -> list[dict]:
         out = []
@@ -273,5 +301,5 @@ class Pipeline:
             out.append({"host_id": h["host_id"], "last_seen": h["last_seen"],
                         "state": self.host_state(h["host_id"]),
                         "open_alerts": len([a for a in self.store.list_alerts(host_id=h["host_id"])
-                                            if a.status in (AlertStatus.open, AlertStatus.contained)])})
+                                            if a.status in ACTIVE_STATUSES])})
         return out

@@ -9,6 +9,7 @@ Extra routes (additive, used by the dashboard):
   GET /v1/scores?host_id=&limit=  risk per window, for the risk-over-time chart
   GET /v1/alerts/{id}/actions     actions and their status/results (evidence paths)
 """
+import hmac
 import ipaddress
 import math
 from typing import Optional
@@ -51,7 +52,7 @@ def create_app(cfg: Optional[dict] = None, db_path: Optional[str] = None, scorer
     app.state.pipeline = pipe
 
     async def check_token(x_rg_token: str = Header(default="")) -> None:
-        if x_rg_token != token:
+        if not hmac.compare_digest(x_rg_token.encode(), token.encode()):
             raise HTTPException(status_code=401, detail="bad or missing X-RG-Token")
 
     auth = [Depends(check_token)]
@@ -89,7 +90,7 @@ def create_app(cfg: Optional[dict] = None, db_path: Optional[str] = None, scorer
         for ev in events:
             if not ev.host_id.strip() or not math.isfinite(ev.ts):
                 raise HTTPException(status_code=422, detail="timeline events require a host_id and finite timestamp")
-            store.add_timeline(ev)
+            pipe.on_timeline(ev)
         return {"ok": True, "count": len(events)}
 
     @app.get("/v1/actions", dependencies=auth, response_model=list[Action])

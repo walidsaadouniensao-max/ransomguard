@@ -30,6 +30,19 @@ All models live in `common/schemas.py`; one valid example per model is in `contr
 | `POST /v1/alerts/{id}/verdict` | `{"verdict": "confirmed" or "false_positive"}` |
 | `POST /v1/hosts/{id}/release` | releases isolation and quarantine for the host |
 
+### Extra read routes (additive, used by the dashboard; see docs/ENGINE.md)
+
+| Route | Response |
+|---|---|
+| `GET /v1/hosts` | `[{host_id, last_seen, state, open_alerts}]`, state = OK / alert / contained / isolated |
+| `GET /v1/scores?host_id=&limit=` | risk per evaluated window |
+| `GET /v1/alerts/{id}/actions` | `[{action, status, result}]` |
+| `GET /v1/alerts?status=&host_id=` | optional filters on `GET /v1/alerts` |
+
+`GET /v1/alerts/{id}/timeline` also returns the suspicious events that led to the alert
+(`rule_fired`, `canary_hit`, `ml_anomaly`, and agent `canary_hit` / `burst` events posted without
+an `alert_id`): the engine links them to the alert of that host.
+
 ## Frozen on day 1
 `FEATURE_ORDER`, the HostFeatures and NetFeatures columns, the Action types, the route list,
 the time rule. Change them only with both other members' approval.

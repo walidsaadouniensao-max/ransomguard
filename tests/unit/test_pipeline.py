@@ -228,3 +228,61 @@ def test_duplicate_action_result_does_not_advance_or_duplicate_timeline(make):
     assert len(store.list_timeline(alert.alert_id)) == timeline_count
     assert store.get_action(suspend.action_id)["status"] == "done"
     assert [a.type for a in pipe.next_actions("victim")] == [T.kill]
+
+
+# ---------- fixes: alert timeline and analyst confirmation ----------
+def test_alert_timeline_contains_suspicious_events_for_time_to_detect(make, clock):
+    from dashboard.metrics import timeline_metrics
+    pipe, store = make()
+    clock[0] = 112.0
+    pipe.on_host_features(hf(100, ext_changes=30, high_entropy_writes=20))
+    alert = store.list_alerts()[0]
+    events = [e.model_dump(mode="json") for e in store.list_timeline(alert.alert_id)]
+    kinds = [e["kind"] for e in events]
+    assert "rule_fired" in kinds and "alert_raised" in kinds
+    assert all(e["alert_id"] == alert.alert_id for e in events)
+    m = timeline_metrics(events)
+    assert m["first_suspicious"] == 100.0
+    assert m["time_to_detect"] == pytest.approx(12.0)
+
+
+def test_agent_timeline_event_is_attached_to_the_active_alert(make, clock):
+    from common.schemas import TimelineEvent
+    pipe, store = make()
+    pipe.on_timeline(TimelineEvent(ts=99.0, host_id="victim", kind=TimelineKind.burst, summary="burst"))
+    pipe.on_host_features(hf(100, ext_changes=30, high_entropy_writes=20))
+    alert = store.list_alerts()[0]
+    pipe.on_timeline(TimelineEvent(ts=105.0, host_id="victim", kind=TimelineKind.canary_hit, summary="late"))
+    kinds = [e.kind for e in store.list_timeline(alert.alert_id)]
+    assert TimelineKind.burst in kinds and TimelineKind.canary_hit in kinds
+
+
+def test_confirm_mid_ladder_keeps_containing_the_same_alert(make, clock):
+    pipe, store = make(FakeScorer(1.0))
+    pipe.on_host_features(hf(100, ext_changes=30, high_entropy_writes=20))
+    alert = store.list_alerts()[0]
+    assert alert.level == Level.HIGH
+    (suspend,) = drain(pipe)
+    assert suspend.type == T.suspend
+    pipe.verdict(alert.alert_id, "confirmed")
+    pipe.on_action_result(ok(suspend))
+    (kill,) = drain(pipe)
+    assert kill.type == T.kill
+    assert pipe.hosts()[0]["state"] == "contained"
+    pipe.on_host_features(hf(110, ext_changes=30, high_entropy_writes=20))
+    assert len(store.list_alerts()) == 1
+    assert store.get_alert(alert.alert_id).status == AlertStatus.confirmed
+
+
+def test_confirmed_medium_alert_is_not_auto_resumed(make, clock):
+    pipe, store = make()
+    pipe.on_host_features(hf(100, ext_changes=30, high_entropy_writes=20))
+    alert = store.list_alerts()[0]
+    assert alert.level == Level.MEDIUM
+    (suspend,) = drain(pipe)
+    pipe.on_action_result(ok(suspend))
+    pipe.verdict(alert.alert_id, "confirmed")
+    for ws in (110, 120, 130):
+        pipe.on_host_features(hf(ws))
+    assert drain(pipe) == []
+    assert store.get_alert(alert.alert_id).status == AlertStatus.confirmed
