@@ -2,10 +2,9 @@
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from common.schemas import Action, Alert, TimelineEvent
 from engine.api import create_app
+from tests.asgi_client import ASGIClient
 
 EX = Path(__file__).resolve().parents[2] / "contracts" / "examples"
 H = {"X-RG-Token": "test-token"}
@@ -16,7 +15,7 @@ def ex(name):
 
 
 def client(cfg):
-    return TestClient(create_app(cfg, db_path=":memory:", scorer=None))
+    return ASGIClient(create_app(cfg, db_path=":memory:", scorer=None))
 
 
 def attack_window(**kw):
@@ -33,11 +32,40 @@ def test_auth_is_required(cfg):
     assert c.get("/v1/alerts", headers=H).json() == []
 
 
+def test_every_protected_route_requires_auth(cfg):
+    c = client(cfg)
+    calls = [
+        c.post("/v1/host-features", json=attack_window()),
+        c.post("/v1/net-features", json=ex("net_features")),
+        c.post("/v1/timeline", json=[ex("timeline_event")]),
+        c.get("/v1/actions?host_id=victim"),
+        c.post("/v1/actions/x-0001/result", json=ex("action_result")),
+        c.get("/v1/alerts"),
+        c.get("/v1/alerts/a-0001/timeline"),
+        c.post("/v1/alerts/a-0001/verdict", json=ex("verdict")),
+        c.post("/v1/hosts/victim/release"),
+        c.get("/v1/hosts"),
+        c.get("/v1/scores"),
+        c.get("/v1/alerts/a-0001/actions"),
+    ]
+    assert [r.status_code for r in calls] == [401] * len(calls)
+
+
 def test_invalid_payload_is_422(cfg):
     c = client(cfg)
     bad = attack_window()
     del bad["host_id"]
     assert c.post("/v1/host-features", json=bad, headers=H).status_code == 422
+
+
+def test_out_of_range_and_misaligned_features_are_422(cfg):
+    c = client(cfg)
+    bad_host = attack_window(files_modified=-1)
+    assert c.post("/v1/host-features", json=bad_host, headers=H).status_code == 422
+    bad_net = ex("net_features") | {"host_ip": "not-an-ip", "dns_nxdomain_ratio": 1.5}
+    assert c.post("/v1/net-features", json=bad_net, headers=H).status_code == 422
+    off_window = attack_window(window_start=1001, window_end=1011)
+    assert c.post("/v1/host-features", json=off_window, headers=H).status_code == 422
 
 
 def test_full_flow(cfg):

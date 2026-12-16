@@ -3,9 +3,9 @@
 ## Run order (three terminals on the server)
 
 ```bash
-make engine                      # uvicorn engine.api:app --port 8000   (real engine)
+make engine                      # uvicorn engine.api:app --host 127.0.0.1 --port 8000 (real engine)
 python -m netsensor.main         # Zeek logs -> POST /v1/net-features   (needs Zeek, see netsensor/README.md)
-make dashboard                   # streamlit run dashboard/app.py
+make dashboard                   # Streamlit on 0.0.0.0:8501 (LAN access; trusted network only)
 ```
 
 The day-1 stub that always answers with example data is still available for A and B:
@@ -67,6 +67,9 @@ still queued at CRITICAL. A canary hit gives risk 1 and CRITICAL. Alerts with no
   back within `redeliver_seconds` it is sent again, so the executor must be **idempotent** (suspending an
   already suspended process is fine; a second `kill` of a dead process returns `ok=false, "stale target"`).
 - Always post an `ActionResult` (also on failure). `evidence_path` is shown on the Evidence page.
+- Results are accepted only for delivered actions. Duplicate acknowledgements are idempotent:
+  the first result remains authoritative and a replay does not repeat timeline events or advance
+  the ladder a second time.
 - Timeline: the engine writes `rule_fired` / `canary_hit` / `ml_anomaly` / `alert_raised` / `action_requested` /
   `action_done` / `verdict` / `released`. The agent may post `canary_hit` and `burst` through `POST /v1/timeline`;
   "time to detect" starts at the first suspicious event (the window start of the first flagged window).
@@ -77,3 +80,6 @@ still queued at CRITICAL. A canary hit gives risk 1 and CRITICAL. Alerts with no
 - Zeek's JSON field names and SMB action names (checklist in `netsensor/README.md`).
 - The 10 s alignment between the agent's windows and the sensor's windows (both use `common/timeutil.py`).
 - Samba must not use SMB encryption, or Zeek sees nothing useful.
+- The API rejects invalid IP addresses, negative feature counters, non-finite values, and windows
+  that do not align to the shared 10-second UTC contract. Endpoint handlers are async so the
+  service does not depend on a synchronous worker-thread bridge.

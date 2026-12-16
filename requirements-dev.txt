@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest
 httpx2
+httpx   # tests/asgi_client.py uses httpx.ASGITransport

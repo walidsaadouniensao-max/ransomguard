@@ -10,11 +10,14 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from common.config import load_config
 from dashboard.client import Api
 from dashboard.metrics import relative_times, timeline_metrics
 
 st.set_page_config(page_title="RansomGuard", layout="wide")
 api = Api()
+REPO_ROOT = Path(__file__).resolve().parents[1]
+EVIDENCE_ROOT = (REPO_ROOT / load_config().get("response", {}).get("quarantine_dir", "quarantine")).resolve()
 REFRESH = 2
 
 
@@ -85,13 +88,21 @@ def alerts_page():
         return
     b1, b2, b3 = st.columns(3)
     if b1.button("Confirm", key="confirm"):
-        api.verdict(alert["alert_id"], "confirmed")
+        result = api.verdict(alert["alert_id"], "confirmed")
+        if result.get("status") != "confirmed":
+            raise RuntimeError("Engine did not confirm the verdict")
         st.success("Alert confirmed. Containment and evidence are kept.")
-    if b2.button("False positive", key="fp"):
-        api.verdict(alert["alert_id"], "false_positive")
-        st.success("Marked as false positive: resume, release quarantine and isolation requested.")
-    if b3.button("Release isolation", key="release"):
+    fp_ack = st.checkbox("I confirm marking this alert as a false positive", key="fp_ack")
+    if b2.button("False positive", key="fp", disabled=not fp_ack):
+        result = api.verdict(alert["alert_id"], "false_positive")
+        if result.get("status") != "false_positive":
+            raise RuntimeError("Engine did not confirm the verdict")
+        st.success("Marked as false positive: release actions were requested.")
+    release_ack = st.checkbox("I confirm releasing containment for this host", key="release_ack")
+    if b3.button("Release containment", key="release", disabled=not release_ack):
         out = api.release_host(alert["host_id"])
+        if not out.get("ok"):
+            raise RuntimeError("Engine did not confirm the release request")
         st.success(f'Release requested for {alert["host_id"]} ({out.get("actions_queued", 0)} actions).')
 
 
@@ -138,9 +149,10 @@ def evidence_page():
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
     for p in {r["evidence_path"] for r in rows if r["evidence_path"]}:
         folder = Path(p)
-        if folder.is_dir():
-            st.subheader(str(folder))
-            for f in sorted(folder.iterdir()):
+        resolved = folder.resolve()
+        if resolved != EVIDENCE_ROOT and resolved.is_relative_to(EVIDENCE_ROOT) and resolved.is_dir():
+            st.subheader(str(resolved))
+            for f in sorted(resolved.iterdir()):
                 if f.suffix == ".json":
                     st.json(f.read_text())
                 elif f.is_file() and f.stat().st_size < 100_000:

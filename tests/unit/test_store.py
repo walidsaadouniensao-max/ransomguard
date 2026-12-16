@@ -51,6 +51,26 @@ def test_action_delivery_and_redelivery():
     assert not s.set_action_result(ActionResult(action_id="nope", ok=True, finished_at=2.0))
 
 
+def test_action_result_is_first_write_wins():
+    s = make_store()
+    act = Action(action_id="x1", alert_id="a1", host_id="v", type=ActionType.suspend, created_at=1.0)
+    s.add_action(act)
+    s.deliver_actions("v", 2, 15)
+    assert s.set_action_result(ActionResult(action_id="x1", ok=True, finished_at=3.0))
+    assert not s.set_action_result(ActionResult(action_id="x1", ok=False, detail="replayed conflict", finished_at=4.0))
+    assert ActionResult.model_validate_json(s.get_action("x1")["result"]).ok is True
+
+
+def test_file_database_survives_close_and_reopen(tmp_path):
+    path = tmp_path / "nested" / "engine.db"
+    s = Store(str(path))
+    s.put_host_features(HostFeatures(host_id="v", window_start=10, window_end=20, files_modified=2))
+    s.close()
+    reopened = Store(str(path))
+    assert reopened.get_host_features("v", 10).files_modified == 2
+    reopened.close()
+
+
 def test_cancel_pending_keeps_release_types():
     s = make_store()
     for i, t in enumerate([ActionType.kill, ActionType.resume]):
