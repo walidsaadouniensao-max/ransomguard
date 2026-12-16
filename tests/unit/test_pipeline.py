@@ -198,6 +198,33 @@ def test_net_features_of_unknown_ip_are_ignored(make):
     assert store.list_alerts() == []
 
 
+def test_network_features_arriving_before_the_host_window_are_used(make):
+    pipe, store = make()
+    pipe.on_net_features(nf(100, smb_rename_ops=25))
+    assert store.list_alerts() == []  # network data is stored until its host window arrives
+    assert store.get_net_features("victim", 100)[0].smb_rename_ops == 25
+    pipe.on_host_features(hf(100, ext_changes=30, high_entropy_writes=20))
+    alerts = store.list_alerts()
+    assert len(alerts) == 1 and alerts[0].level == Level.CRITICAL
+    assert alerts[0].net_rule_score == 0.6
+
+
 def test_unknown_action_result_is_rejected(make):
     pipe, _ = make()
     assert pipe.on_action_result(ActionResult(action_id="nope", ok=True, finished_at=1.0)) is False
+
+
+def test_duplicate_action_result_does_not_advance_or_duplicate_timeline(make):
+    pipe, store = make()
+    pipe.on_host_features(hf(100, canary_hits=1))
+    alert = store.list_alerts()[0]
+    suspend = pipe.next_actions("victim")[0]
+    result = ok(suspend, 101)
+    assert pipe.on_action_result(result) is True
+    timeline_count = len(store.list_timeline(alert.alert_id))
+    conflicting_replay = ActionResult(action_id=suspend.action_id, ok=False,
+                                      detail="late duplicate", finished_at=102)
+    assert pipe.on_action_result(conflicting_replay) is True
+    assert len(store.list_timeline(alert.alert_id)) == timeline_count
+    assert store.get_action(suspend.action_id)["status"] == "done"
+    assert [a.type for a in pipe.next_actions("victim")] == [T.kill]

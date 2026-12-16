@@ -21,12 +21,17 @@ Full plan: [docs/PLAN.md](docs/PLAN.md) · Architecture: [docs/ransomguard-archi
 make install                  # creates .venv and installs requirements-dev.txt
 source .venv/bin/activate
 make test                     # unit + contract tests (the same ones CI runs)
-make engine                   # engine API stub on :8000
-make dashboard                # Streamlit on :8501 (needs the engine running)
+make engine                   # real engine API on 127.0.0.1:8000
+make dashboard                # Streamlit on port 8501 (needs the engine running)
 ```
 
-The engine is a **stub** on day 1: every `/v1/*` route exists and answers with valid example
-data, so everyone can integrate from day 2. Token: `config.yaml` (`engine.token`) or the `RG_TOKEN` env variable.
+The real engine is `engine.api`; the integration stub remains available separately with
+`python3 -m uvicorn engine.stub_api:app --port 8000`. The API token comes from
+`config.yaml` (`engine.token`) or the `RG_TOKEN` environment variable. For a local secret,
+set `RG_TOKEN` in the shell rather than putting a real token in a committed config file.
+The dashboard listens on `0.0.0.0:8501` so other devices on the LAN can reach it at
+`http://<this-computer-LAN-IP>:8501`; allow that port only on a trusted network. The engine
+remains bound to `127.0.0.1:8000` and is accessed by the dashboard locally.
 
 ## Layout and owners
 

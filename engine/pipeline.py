@@ -195,7 +195,12 @@ class Pipeline:
             row = self.store.get_action(result.action_id)
             if row is None:
                 return False
-            self.store.set_action_result(result)
+            # Action acknowledgements are at-least-once. The first delivered result
+            # wins; a replay is accepted without altering state or duplicating events.
+            if row["status"] in ("done", "failed"):
+                return True
+            if not self.store.set_action_result(result):
+                return False
             action: Action = row["action"]
             self._event(TimelineKind.action_done, action.host_id, action.alert_id,
                         f"{action.type.value} {'ok' if result.ok else 'FAILED'}: {result.detail}",

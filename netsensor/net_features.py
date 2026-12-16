@@ -17,6 +17,7 @@ Definitions:
   new_dst_ips        : destination IPs in conn.log never seen before for this host
 """
 import json
+import math
 from typing import Iterable, Optional
 
 from common.schemas import NetFeatures
@@ -38,8 +39,13 @@ def parse_lines(lines: Iterable[str], log_name: str) -> list[dict]:
             continue
         try:
             ev = json.loads(line)
-            ev["ts"] = float(ev["ts"])
-        except (ValueError, KeyError, TypeError):
+            if not isinstance(ev, dict):
+                continue
+            timestamp = float(ev["ts"])
+            if not math.isfinite(timestamp):
+                continue
+            ev["ts"] = timestamp
+        except (ValueError, KeyError, TypeError, OverflowError):
             continue
         ev["_log"] = log_name
         out.append(ev)
@@ -58,20 +64,29 @@ def build_window(events: list[dict], host_ip: str, window_start: float,
     new_dst = 0
 
     for e in sorted(events, key=lambda x: x["ts"]):
-        if not (window_start <= e["ts"] < end) or e.get("id.orig_h") != host_ip:
+        try:
+            ts = float(e["ts"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(ts) or not (window_start <= ts < end) or e.get("id.orig_h") != host_ip:
             continue
         log = e.get("_log")
         if log == "smb_files":
             action = e.get("action")
             if action == WRITE:
                 writes += 1
-                nbytes += int(e.get("size") or 0)
+                try:
+                    nbytes += max(0, int(e.get("size") or 0))
+                except (TypeError, ValueError, OverflowError):
+                    pass
             elif action == RENAME:
                 renames += 1
             elif action == DELETE:
                 deletes += 1
             if action in (WRITE, RENAME, DELETE):
-                files.add(str(e.get("name") or e.get("path") or ""))
+                name = e.get("name") or e.get("path")
+                if name:
+                    files.add(str(name))
         elif log == "dns":
             dns_rows += 1
             rcode = e.get("rcode_name")

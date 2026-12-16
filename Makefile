@@ -7,7 +7,7 @@ test:
 	python3 -m pytest tests/unit tests/contract -q
 
 engine:
-	uvicorn engine.api:app --port 8000
+	python3 -m uvicorn engine.api:app --host 127.0.0.1 --port 8000
 
 dashboard:
-	streamlit run dashboard/app.py
+	python3 -m streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501

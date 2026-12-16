@@ -8,6 +8,7 @@ Use db_path=":memory:" in tests.
 import json
 import sqlite3
 import threading
+from pathlib import Path
 from typing import Optional
 
 from common.schemas import (
@@ -51,6 +52,8 @@ class Store:
     @property
     def conn(self) -> sqlite3.Connection:
         if self._conn is None:
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
             self._conn.executescript(SCHEMA)
@@ -61,9 +64,13 @@ class Store:
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
         with self.lock:
-            cur = self.conn.execute(sql, args)
-            self.conn.commit()
-            return cur
+            try:
+                cur = self.conn.execute(sql, args)
+                self.conn.commit()
+                return cur
+            except Exception:
+                self.conn.rollback()
+                raise
 
     def _all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:
@@ -207,10 +214,17 @@ class Store:
         return self._exec(sql, (alert_id, *keep_types)).rowcount
 
     def set_action_result(self, result: ActionResult) -> bool:
-        cur = self._exec("UPDATE actions SET status=?, ok=?, result=? WHERE action_id=?",
+        cur = self._exec("UPDATE actions SET status=?, ok=?, result=? WHERE action_id=? AND status='delivered'",
                          ("done" if result.ok else "failed", int(result.ok),
                           result.model_dump_json(), result.action_id))
         return cur.rowcount > 0
+
+    def close(self) -> None:
+        """Close the database connection (useful for clean shutdown and restart tests)."""
+        with self.lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     # ---------- timeline ----------
     def add_timeline(self, ev: TimelineEvent) -> None:
