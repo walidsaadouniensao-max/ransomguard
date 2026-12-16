@@ -60,6 +60,14 @@ def main() -> None:
             continue
         if not line.strip():
             continue
+        image = re.fullmatch(r"!\[([^]]*)\]\(([^)]+)\)", line)
+        if image:
+            image_path = (ROOT / image.group(2)).resolve()
+            if not image_path.is_file():
+                raise FileNotFoundError(f"Report image not found: {image_path}")
+            document.add_picture(str(image_path), width=Inches(6.2))
+            document.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            continue
         heading = re.match(r"^(#{1,3})\s+(.*)$", line)
         if heading:
             level = len(heading.group(1))

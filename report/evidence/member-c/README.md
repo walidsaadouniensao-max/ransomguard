@@ -11,10 +11,13 @@ une capture SMB réelle.
 
 ## Capture live et interface graphique
 
-La session Codex ne possède pas `CAP_NET_RAW`; Zeek échoue à ouvrir même `lo` avec
-`CAP_NET_RAW may be required`. Les sockets serveur et l'accès au daemon Docker sont également
-bloqués par le sandbox. Le display X n'est pas accessible (`xwininfo` ne peut ouvrir `:0.0` et
-`xauth` ne peut verrouiller le fichier d'autorité). Aucune capture d'écran n'a donc été créée.
+La session de test actuelle ne possède pas `CAP_NET_RAW`; Zeek échoue à ouvrir même `lo` avec
+`CAP_NET_RAW may be required`. Le service Samba est inactif et il n'y a pas de VM de test. Lors
+de cette session, le dashboard local est accessible et une capture réelle de son écran Overview
+a été prise : `dashboard-overview-existing-db-state.png`. Elle montre un état déjà présent dans
+SQLite avant ces tests (un hôte et une alerte CRITICAL avec une fenêtre datée de 2025); elle ne
+provient pas de l'essai SMB de cette session. Les autres captures live restent à faire après la
+mise en place du lab. L'accès au daemon Docker demeure refusé.
 
 Dans une session Kali XFCE normale, après avoir lancé le scénario isolé et vérifié les données
 à l'écran, enregistrer les captures réelles ici avec l'utilitaire XFCE :
