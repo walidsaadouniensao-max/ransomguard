@@ -4,6 +4,7 @@ import time
 import pytest
 
 from agent.collector_fs import FileEvent
+from agent.features import Attributed
 from agent.main import Agent
 from common.schemas import Action, ActionResult, ProcRef
 
@@ -60,7 +61,7 @@ def env(tmp_path):
         return ActionResult(action_id=action.action_id, ok=True, detail="done", finished_at=time.time())
 
     client, sampler = FakeClient(tmp_path), FakeSampler()
-    agent = Agent(make_cfg(tmp_path), client, executor=executor, sampler=sampler)
+    agent = Agent(make_cfg(tmp_path), client, executor=executor, sampler=sampler, attribution="off")
     return agent, client, sampler, calls, tmp_path / "lab"
 
 
@@ -154,6 +155,47 @@ def test_new_process_beats_old_bursty_service(env):
     ransim = ProcRef(pid=16200, create_time=now - 1.5, name="python.exe", write_bytes=250_000)
     agent.recent.append((now, [service, ransim]))
     assert agent.culprit(now).name == "python.exe"
+
+
+def _attr(ts, proc, *paths):
+    return Attributed(ts, proc, [str(p) for p in paths])
+
+
+def test_audit_culprit_is_the_process_that_touched_the_canary(env):
+    agent, client, sampler, calls, lab = env
+    now = time.time()
+    busy = ProcRef(pid=7, create_time=now - 5, name="rsync", write_bytes=50_000_000)  # new AND big
+    ransim = ProcRef(pid=4242, create_time=now - 3, name="python3",
+                     cmdline=["python3", "simulator/ransim.py", "--mode", "slow"])
+    attr = [_attr(now + 0.1, busy, *(lab / f"b{i}.txt" for i in range(50))),
+            _attr(now + 0.2, ransim, lab / "000_contracts.docx", lab / "000_contracts.docx.locked")]
+    agent.q.put(FileEvent(now + 0.2, "moved", str(lab / "000_contracts.docx"),
+                          str(lab / "000_contracts.docx.locked")))
+    agent.tick(now + 0.5, [(now + 0.5, [busy])], attr)
+    agent.tick(now + 1.6, [], [])
+    assert agent.culprit_source == "audit"
+    assert calls[0].target.pid == 4242 and calls[0].target.cmdline[1] == "simulator/ransim.py"
+
+
+def test_audit_top_procs_in_window(env):
+    agent, client, sampler, calls, lab = env
+    ws = agent.windower.ws
+    chrome = ProcRef(pid=5, create_time=1.0, name="chrome", write_bytes=9_000_000)
+    ransim = ProcRef(pid=4242, create_time=2.0, name="python3")
+    attr = [_attr(ws + 1, ransim, *(lab / f"f{i}.docx" for i in range(20))),
+            _attr(ws + 2, chrome, lab / "cache.bin")]
+    agent.tick(ws + 3, [(ws + 3, [chrome, ransim.model_copy(update={"write_bytes": 1000})])], attr)
+    agent.tick(ws + 12.5, [], [])
+    top = client.features[0].top_procs
+    assert [(p.name, p.files_touched) for p in top] == [("python3", 20), ("chrome", 1)]
+    assert top[0].write_bytes == 1000
+
+
+def test_without_audit_events_heuristic_is_used(env):
+    agent, client, sampler, calls, lab = env
+    now = time.time()
+    agent.recent.append((now, [EVIL]))
+    assert agent.culprit(now).pid == 4242 and agent.culprit_source == "heuristic"
 
 
 def test_poll_executes_and_reports(env):

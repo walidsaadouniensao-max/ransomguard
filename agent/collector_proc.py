@@ -103,6 +103,14 @@ class ProcSampler:
         self.last_duration = time.time() - started
         return [ref for ref, _ in out]
 
+    def known(self, pid: int) -> Optional[ProcRef]:
+        """Identity + metadata of a pid seen in the last samples (it may have exited since)."""
+        for (p, ct), m in self._meta.items():
+            if p == pid:
+                return ProcRef(pid=pid, create_time=ct, name=m.get("name") or "?", exe=m.get("exe"),
+                               cmdline=list(m.get("cmdline") or []), username=m.get("username"))
+        return None
+
     def _open_files_under_roots(self, proc: psutil.Process) -> int:
         try:
             return sum(1 for f in proc.open_files() if _under(f.path, self.roots))

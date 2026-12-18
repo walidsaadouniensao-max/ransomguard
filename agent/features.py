@@ -21,8 +21,10 @@ How each HostFeatures field is computed (events outside the window are ignored):
                        high = entropy > entropy_threshold (7.5)
   canary_hits          distinct canary paths touched (agent/canary.py)
   ransom_note_seen     a created/modified file whose name looks like a ransom note
-  top_procs            top 3 processes by summed write delta in the window
-                       (watchdog cannot tell who wrote a file: this is the attribution)
+  top_procs            top 3 processes of the window. With auditd (agent/collector_attr.py):
+                       EXACT, ranked by distinct watched files each process touched.
+                       Without it: top writers by psutil I/O delta (a heuristic, because
+                       watchdog cannot tell which process wrote a file)
 """
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from queue import Queue
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 
 from common.schemas import HostFeatures, ProcRef
 from common.timeutil import WINDOW_SECONDS, window_start as align
@@ -105,12 +107,40 @@ def aggregate_procs(samples: Iterable[ProcRef], k: int = TOP_PROCS) -> list[Proc
     return [p for p in top[:k] if p.write_bytes > 0]
 
 
+class Attributed(NamedTuple):
+    """One file operation with the EXACT process that did it (from agent/collector_attr.py)."""
+    ts: float
+    proc: ProcRef            # identity resolved when the event arrived (pid, create_time, cmdline...)
+    paths: list[str]
+
+
+def top_from_attr(attr: Iterable[Attributed], proc_samples: Iterable[ProcRef],
+                  k: int = TOP_PROCS) -> list[ProcRef]:
+    """Rank processes by the number of distinct watched files they touched (exact),
+    then by bytes written (from the psutil samples of the same process)."""
+    files: dict[tuple[int, float], set] = {}
+    procs: dict[tuple[int, float], ProcRef] = {}
+    for a in attr:
+        key = (a.proc.pid, a.proc.create_time)
+        files.setdefault(key, set()).update(a.paths)
+        procs.setdefault(key, a.proc)
+    written: dict[tuple[int, float], int] = {}
+    for s in proc_samples:
+        written[(s.pid, s.create_time)] = written.get((s.pid, s.create_time), 0) + s.write_bytes
+    refs = [procs[key].model_copy(update={"files_touched": len(paths),
+                                          "write_bytes": written.get(key, procs[key].write_bytes)})
+            for key, paths in files.items()]
+    refs.sort(key=lambda r: (r.files_touched, r.write_bytes), reverse=True)
+    return refs[:k]
+
+
 def build_window(events: list, proc_samples: list[ProcRef], window_start: float,
                  host_id: str = "victim-ubuntu", *,
                  canary_names: Optional[list[str]] = None,
                  skip_entropy_ext: Optional[list[str]] = None,
                  entropy_threshold: float = DEFAULT_ENTROPY_THRESHOLD,
-                 window_seconds: int = WINDOW_SECONDS) -> HostFeatures:
+                 window_seconds: int = WINDOW_SECONDS,
+                 attr: Optional[list[Attributed]] = None) -> HostFeatures:
     canary_names = DEFAULT_CANARY_NAMES if canary_names is None else canary_names
     skip = {e.lower() for e in (DEFAULT_SKIP_ENTROPY_EXT if skip_entropy_ext is None else skip_entropy_ext)}
     end = window_start + window_seconds
@@ -183,9 +213,17 @@ def build_window(events: list, proc_samples: list[ProcRef], window_start: float,
         high_entropy_writes=sum(1 for h in entropies if h > entropy_threshold),
         canary_hits=len(canaries),
         ransom_note_seen=note,
-        top_procs=aggregate_procs(proc_samples),
+        top_procs=_top_procs(attr, proc_samples, window_start, end),
         agent_version=AGENT_VERSION,
     )
+
+
+def _top_procs(attr, proc_samples, start: float, end: float) -> list[ProcRef]:
+    """Exact attribution when auditd saw writes in this window, psutil heuristic otherwise."""
+    inside = [a for a in (attr or []) if start <= a.ts < end]
+    if inside:
+        return top_from_attr(inside, proc_samples)
+    return aggregate_procs(proc_samples)
 
 
 class Windower:
@@ -199,6 +237,7 @@ class Windower:
         self.ws = align(start_ts if start_ts is not None else time.time(), self.size)
         self.events: list = []
         self.samples: list[tuple[float, ProcRef]] = []
+        self.attr: list[Attributed] = []
 
     def add_events(self, events: Iterable) -> None:
         self.events.extend(events)
@@ -206,13 +245,18 @@ class Windower:
     def add_samples(self, ts: float, refs: Iterable[ProcRef]) -> None:
         self.samples.extend((ts, r) for r in refs)
 
+    def add_attr(self, items: Iterable[Attributed]) -> None:
+        self.attr.extend(items)
+
     def flush(self, now: float) -> list[HostFeatures]:
         out = []
         while self.ws + self.size <= now:
             end = self.ws + self.size
             evs = [e for e in self.events if e.ts < end]
             procs = [r for ts, r in self.samples if self.ws <= ts < end]
-            out.append(build_window(evs, procs, self.ws, self.host_id, **self.kw))
+            attr = [a for a in self.attr if self.ws <= a.ts < end]
+            out.append(build_window(evs, procs, self.ws, self.host_id, attr=attr, **self.kw))
+            self.attr = [a for a in self.attr if a.ts >= end]
             self.events = [e for e in self.events if e.ts >= end]
             self.samples = [(ts, r) for ts, r in self.samples if ts >= end]
             self.ws = end
