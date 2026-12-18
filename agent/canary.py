@@ -40,6 +40,22 @@ def _content(name: str) -> bytes:
     return text.encode()
 
 
+def _match_owner(path: Path, folder: Path) -> None:
+    """On Linux the agent runs as root, so a new canary would be owned by root
+    and read-only for the folder's user. Real ransomware (and ransim) runs as that
+    user, would get PermissionError on the canary and skip it, so the trap would
+    never fire. Give the canary to the folder's owner, like any other file there.
+    Also repairs root-owned canaries left by older versions of the agent."""
+    if os.name != "posix" or os.geteuid() != 0:
+        return
+    try:
+        want, have = folder.stat(), path.stat()
+        if (have.st_uid, have.st_gid) != (want.st_uid, want.st_gid):
+            os.chown(path, want.st_uid, want.st_gid)
+    except OSError as exc:
+        log.warning("canary: cannot set owner of %s: %s", path, exc)
+
+
 def _hide(path: Path) -> None:
     """Dot-names are already hidden on Linux; on Windows set the hidden attribute."""
     if os.name == "nt":
@@ -70,6 +86,7 @@ def place(watch_dirs: list[str], names: list[str]) -> list[str]:
                 p.write_bytes(_content(name))
                 _hide(p)
                 log.info("canary placed: %s", p)
+            _match_owner(p, folder)
             placed.append(str(p))
     return placed
 

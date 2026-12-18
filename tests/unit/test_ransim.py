@@ -175,3 +175,19 @@ def test_benign_office_profile(tmp_path):
     args = ["--root", str(root), "--profile", "office", "--files", "9", "--duration", "0.5",
             "--rate", "50", "--log", str(tmp_path / "b.csv")]
     assert benign.main(args) == 0
+
+
+def test_attack_skips_files_it_cannot_write(lab, monkeypatch, capsys):
+    blocked = sorted(ransim.iter_lab_files(lab))[0]
+    real = ransim.encrypt_file
+
+    def fake(root, fernet, path, intermittent):
+        if path == blocked:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(root, fernet, path, intermittent)
+
+    monkeypatch.setattr(ransim, "encrypt_file", fake)
+    r = ransim.run_attack(lab, "fast", delay=0)
+    assert r["files"] == 29
+    assert blocked.is_file() and not blocked.read_bytes().startswith(ransim.MAGIC)
+    assert "skipped" in capsys.readouterr().out
