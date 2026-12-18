@@ -8,6 +8,7 @@ Use db_path=":memory:" in tests.
 import json
 import sqlite3
 import threading
+from pathlib import Path
 from typing import Optional
 
 from common.schemas import (
@@ -51,6 +52,8 @@ class Store:
     @property
     def conn(self) -> sqlite3.Connection:
         if self._conn is None:
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
             self._conn.executescript(SCHEMA)
@@ -61,9 +64,13 @@ class Store:
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
         with self.lock:
-            cur = self.conn.execute(sql, args)
-            self.conn.commit()
-            return cur
+            try:
+                cur = self.conn.execute(sql, args)
+                self.conn.commit()
+                return cur
+            except Exception:
+                self.conn.rollback()
+                raise
 
     def _all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self.lock:
@@ -146,9 +153,9 @@ class Store:
         return [self._alert_row(r)["alert"] for r in self._all(sql, tuple(args))]
 
     def active_alert_row(self, host_id: str, min_last_window: float) -> Optional[dict]:
-        """Most recent open/contained alert of the host whose last suspicious window is recent."""
+        """Most recent open/contained/confirmed alert of the host whose last suspicious window is recent."""
         rows = self._all(
-            """SELECT * FROM alerts WHERE host_id=? AND status IN ('open','contained')
+            """SELECT * FROM alerts WHERE host_id=? AND status IN ('open','contained','confirmed')
                AND last_window>=? ORDER BY created_at DESC, rowid DESC LIMIT 1""",
             (host_id, min_last_window))
         return self._alert_row(rows[0]) if rows else None
@@ -207,15 +214,30 @@ class Store:
         return self._exec(sql, (alert_id, *keep_types)).rowcount
 
     def set_action_result(self, result: ActionResult) -> bool:
-        cur = self._exec("UPDATE actions SET status=?, ok=?, result=? WHERE action_id=?",
+        cur = self._exec("UPDATE actions SET status=?, ok=?, result=? WHERE action_id=? AND status='delivered'",
                          ("done" if result.ok else "failed", int(result.ok),
                           result.model_dump_json(), result.action_id))
         return cur.rowcount > 0
+
+    def close(self) -> None:
+        """Close the database connection (useful for clean shutdown and restart tests)."""
+        with self.lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     # ---------- timeline ----------
     def add_timeline(self, ev: TimelineEvent) -> None:
         self._exec("INSERT INTO timeline(ts, host_id, alert_id, kind, data) VALUES (?,?,?,?,?)",
                    (ev.ts, ev.host_id, ev.alert_id, ev.kind.value, ev.model_dump_json()))
+
+    def attach_timeline(self, host_id: str, alert_id: str, since: float, kinds: tuple) -> int:
+        """Give an alert_id to the host's unattached events of these kinds with ts >= since."""
+        marks = ",".join("?" for _ in kinds)
+        return self._exec(
+            f"""UPDATE timeline SET alert_id=?, data=json_set(data, '$.alert_id', ?)
+                WHERE host_id=? AND alert_id IS NULL AND ts>=? AND kind IN ({marks})""",
+            (alert_id, alert_id, host_id, since, *kinds)).rowcount
 
     def list_timeline(self, alert_id: str) -> list[TimelineEvent]:
         rows = self._all("SELECT data FROM timeline WHERE alert_id=? ORDER BY ts, id", (alert_id,))

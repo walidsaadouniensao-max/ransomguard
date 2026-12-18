@@ -25,6 +25,27 @@ def test_monitored_ips(cfg):
     assert sensor.monitored_ips(cfg) == ["192.168.56.101"]
 
 
+def test_post_uses_authenticated_engine_route_and_schema(cfg, monkeypatch):
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+    def fake_post(url, **kwargs):
+        seen.update(url=url, **kwargs)
+        return Response()
+
+    monkeypatch.setattr(sensor.requests, "post", fake_post)
+    feature = NetFeatures(host_ip="192.168.56.101", window_start=1765000010,
+                          window_end=1765000020, smb_rename_ops=3)
+    assert sensor.post(cfg, feature) is True
+    assert seen["url"] == "http://127.0.0.1:8000/v1/net-features"
+    assert seen["headers"]["X-RG-Token"] == cfg["engine"]["token"]
+    assert seen["headers"]["Content-Type"] == "application/json"
+    assert NetFeatures.model_validate_json(seen["data"]).smb_rename_ops == 3
+    assert seen["timeout"] == 3
+
+
 def test_run_sends_one_feature_per_active_window_and_drops_late_events(cfg, monkeypatch):
     sent = []
     clock = [1765000019.0]

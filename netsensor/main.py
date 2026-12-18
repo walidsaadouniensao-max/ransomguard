@@ -56,13 +56,16 @@ def run(cfg: dict, tailer: LogTailer = None, loops: int = 0) -> None:
         for ev in tailer.read_new():
             ws = window_start(ev["ts"])
             if ws <= last_sent:
-                log.debug("late event dropped (window %s already sent)", ws)
+                log.warning("late Zeek event dropped (window %s already submitted); increase grace_seconds if recurring", ws)
                 continue
             buffer[ws].append(ev)
         for ws in ready_windows(buffer, now, grace):
             for ip in ips:
                 nf = build_window(buffer[ws], ip, ws, seen_dst[ip])
                 if has_activity(nf):
+                    if len(retry) == retry.maxlen:
+                        log.error("network feature retry queue full; retaining older unsent windows and dropping window %s for %s", ws, ip)
+                        continue
                     retry.append(nf)
             del buffer[ws]
             last_sent = max(last_sent, ws)

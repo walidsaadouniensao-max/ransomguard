@@ -52,9 +52,22 @@ def test_empty_window_has_no_activity(events):
 
 
 def test_parse_skips_garbage():
-    lines = ["", "#fields ts uid", "not json", '{"no_ts": 1}', '{"ts": "12.5", "action": "x"}']
+    lines = ["", "#fields ts uid", "not json", '{"no_ts": 1}', '{"ts": "NaN"}',
+             "[]", '{"ts": "12.5", "action": "x"}']
     out = parse_lines(lines, "smb_files")
     assert len(out) == 1 and out[0]["ts"] == 12.5 and out[0]["_log"] == "smb_files"
+
+
+def test_optional_or_malformed_smb_fields_do_not_count_empty_names_or_crash():
+    nf = build_window([
+        {"ts": 1, "id.orig_h": HOST, "_log": "smb_files", "action": "SMB::FILE_WRITE",
+         "name": None, "size": "invalid"},
+        {"ts": 2, "id.orig_h": HOST, "_log": "smb_files", "action": "SMB::FILE_WRITE",
+         "size": -5},
+    ], HOST, 0)
+    assert nf.smb_write_ops == 2
+    assert nf.smb_bytes == 0
+    assert nf.smb_distinct_files == 0
 
 
 def test_result_validates_against_the_contract(events):

@@ -1,0 +1,3 @@
+{"ts":1797454470.984463,"uid":"C-RG-TEST","id.orig_h":"192.0.2.10","id.orig_p":50001,"id.resp_h":"192.0.2.20","id.resp_p":445,"action":"SMB::FILE_WRITE","path":"\\\\lab\\share","name":"rg-test.txt","size":12}
+{"ts":1797454470.984463,"uid":"C-RG-TEST","id.orig_h":"192.0.2.10","id.orig_p":50001,"id.resp_h":"192.0.2.20","id.resp_p":445,"action":"SMB::FILE_RENAME","path":"\\\\lab\\share","name":"rg-test-renamed.txt","size":12,"prev_name":"rg-test.txt"}
+{"ts":1797454470.984463,"uid":"C-RG-TEST","id.orig_h":"192.0.2.10","id.orig_p":50001,"id.resp_h":"192.0.2.20","id.resp_p":445,"action":"SMB::FILE_DELETE","path":"\\\\lab\\share","name":"rg-test-renamed.txt","size":12}
