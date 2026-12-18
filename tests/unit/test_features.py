@@ -127,3 +127,20 @@ def test_windower_emits_every_closed_window(tmp_path):
     assert [h.window_start for h in out] == [WS, WS + 10, WS + 20]
     assert [h.files_modified for h in out] == [1, 1, 0]
     assert out[0].top_procs[0].pid == 1 and out[1].top_procs == []
+
+
+def test_top_procs_use_exact_attribution_when_present(tmp_path):
+    from agent.features import Attributed, top_from_attr
+    chrome = proc(5, 9_000_000, name="chrome")
+    ransim = proc(4242, 0, ct=200.0, name="python3")
+    attr = [Attributed(WS + 1, ransim, [f"/lab/f{i}" for i in range(12)]),
+            Attributed(WS + 2, ransim, ["/lab/f0", "/lab/f0.locked"]),      # repeats count once
+            Attributed(WS + 3, chrome, ["/lab/x"])]
+    samples = [chrome, proc(4242, 3000, ct=200.0)]
+    top = top_from_attr(attr, samples)
+    assert [(p.name, p.files_touched, p.write_bytes) for p in top] == [("python3", 13, 3000),
+                                                                        ("chrome", 1, 9_000_000)]
+    hf = build_window([], samples, WS, attr=attr + [Attributed(WS + 11, chrome, ["/lab/y"])])
+    assert hf.top_procs[0].pid == 4242
+    # no audit events in the window: psutil heuristic (top writer)
+    assert build_window([], samples, WS, attr=[]).top_procs[0].name == "chrome"
