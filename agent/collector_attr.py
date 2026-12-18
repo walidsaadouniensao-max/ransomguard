@@ -241,6 +241,23 @@ def available(log_path: str = AUDIT_LOG) -> Optional[str]:
         return "auditctl not found (sudo apt install auditd)"
     if not os.path.exists(log_path):
         return f"{log_path} not found (is auditd running? sudo systemctl enable --now auditd)"
+    return _daemon_problem()
+
+
+def _daemon_problem() -> Optional[str]:
+    """The log file can exist while auditd is stopped; then no new events ever arrive.
+    `auditctl -s` reports the daemon pid (0 = no daemon) and whether auditing is enabled."""
+    try:
+        code, out = _auditctl(["-s"])
+    except OSError as exc:
+        return f"auditctl -s failed: {exc}"
+    if code != 0:
+        return f"auditctl -s failed: {out}"
+    status = dict(line.split(None, 1) for line in out.splitlines() if len(line.split(None, 1)) == 2)
+    if status.get("pid", "0").strip() == "0":
+        return "auditd is not running (sudo systemctl enable --now auditd)"
+    if status.get("enabled", "1").strip() == "0":
+        return "kernel auditing is disabled (sudo auditctl -e 1)"
     return None
 
 

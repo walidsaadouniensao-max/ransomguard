@@ -201,3 +201,18 @@ def test_live_auditd_sees_the_real_writer(tmp_path):
     mine = [e for e in events if e.pid == child.pid]
     assert any(str(lab / "a.docx.locked") in e.paths for e in mine)
     assert all(e.pid == child.pid for e in events)
+
+
+def test_daemon_check_reports_stopped_auditd(monkeypatch):
+    monkeypatch.setattr(ca, "_auditctl", lambda args: (0, "enabled 0\nfailure 1\npid 0\n"))
+    assert "not running" in ca._daemon_problem()
+
+
+def test_daemon_check_reports_disabled_auditing(monkeypatch):
+    monkeypatch.setattr(ca, "_auditctl", lambda args: (0, "enabled 0\npid 812\n"))
+    assert "disabled" in ca._daemon_problem()
+
+
+def test_daemon_check_ok_when_running(monkeypatch):
+    monkeypatch.setattr(ca, "_auditctl", lambda args: (0, "enabled 1\nfailure 1\npid 812\n"))
+    assert ca._daemon_problem() is None
