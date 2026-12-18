@@ -1,18 +1,19 @@
 # RansomGuard host agent (Ubuntu victim VM). Owner: B.
 #
 # Install (in the VM, repo copied to /opt/ransomguard with its .venv):
+#   sudo apt install -y auditd && sudo systemctl enable --now auditd   # exact attribution
 #   sudo mkdir -p /etc/ransomguard
 #   echo 'RG_TOKEN=<the engine token>' | sudo tee /etc/ransomguard/agent.env
 #   sudo chmod 600 /etc/ransomguard/agent.env
 #   sudo cp deploy/ransomguard-agent.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now ransomguard-agent
-# Logs:   journalctl -u ransomguard-agent -f
+# Logs:   journalctl -u ransomguard-agent -f    ("attribution: audit (exact)" at start)
 # Stop:   sudo systemctl stop ransomguard-agent   (SIGTERM, the agent stops cleanly)
 
 [Unit]
 Description=RansomGuard host agent
-Wants=network-online.target
-After=network-online.target remote-fs.target
+Wants=network-online.target auditd.service
+After=network-online.target remote-fs.target auditd.service
 
 [Service]
 Type=simple
