@@ -16,6 +16,11 @@ ransomware on one feature, but never on all of them:
 Like ransim.py it only works inside its own lab folder (default benignlab/),
 uses the same path guard, and refuses a non-empty folder without its marker.
 
+The agent puts its canary files (config.yaml agent.canary_names) in every folder
+it watches, benignlab/ included, and treats any touch on one as ransomware.
+So benign.py never deletes them (--clean keeps them) and ignores them when it
+checks that a new lab folder is empty.
+
 Examples (PowerShell, from the repo root, venv active):
   python simulator/benign.py --profile office --duration 60
   python simulator/benign.py --profile compress --repeat 3
@@ -36,26 +41,44 @@ import uuid
 from pathlib import Path
 
 try:  # works both as `python simulator/benign.py` and `import simulator.benign`
-    from simulator.ransim import PathGuardError, _is_link, generate_files, guard, log_run, resolve_root
+    from simulator.ransim import (PathGuardError, _is_link, generate_files, guard, load_canary_names,
+                                  log_run, resolve_root)
 except ImportError:  # pragma: no cover
-    from ransim import PathGuardError, _is_link, generate_files, guard, log_run, resolve_root
+    from ransim import PathGuardError, _is_link, generate_files, guard, load_canary_names, log_run, resolve_root
 
 MARKER = ".benign_root"
 MARKER_TEXT = "benign-lab-v1"
 CORPUS = "corpus"
 PROFILES = ("office", "compress", "backup", "copy")
+# Same names as config.yaml agent.canary_names; used only if the config cannot be read.
+DEFAULT_CANARY_NAMES = {".~budget_2026.xlsx", "000_contracts.docx"}
 
 
 # --------------------------------------------------------------------------- #
 # Lab
 # --------------------------------------------------------------------------- #
 
-def init_lab(root: Path, files: int, seed: int) -> Path:
-    """Create root + marker + a corpus of dummy documents. Returns the corpus dir."""
+def canary_names() -> set[str]:
+    """Names of the agent's decoy files, which benign.py must never touch."""
+    return load_canary_names() or set(DEFAULT_CANARY_NAMES)
+
+
+def _is_canary(path: Path, keep: set[str]) -> bool:
+    return path.name in keep and not path.is_dir()
+
+
+def init_lab(root: Path, files: int, seed: int, keep: set[str] | None = None) -> Path:
+    """Create root + marker + a corpus of dummy documents. Returns the corpus dir.
+
+    A folder that holds only the agent's canaries counts as empty: the agent may
+    have started (and placed them) before benign.py ran here for the first time.
+    """
+    keep = canary_names() if keep is None else set(keep)
     if root.exists():
         m = root / MARKER
-        marked = m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT   
-        if not marked and any(root.iterdir()):
+        marked = m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT
+        others = [c for c in root.iterdir() if not _is_canary(c, keep)]
+        if not marked and others:
             raise PathGuardError(f"{root} is not empty and has no benign marker; refusing.")
     root.mkdir(parents=True, exist_ok=True)
     guard(root, MARKER).write_text(MARKER_TEXT + "\n")
@@ -179,17 +202,26 @@ def profile_copy(root: Path, rng: random.Random, count: int) -> int:
     return ops + 1
 
 
-def clean(root: Path) -> None:
+def clean(root: Path, keep: set[str] | None = None) -> None:
+    """Delete everything in the lab except the marker and the agent's canaries
+    (deleting a canary is exactly what the agent reports as ransomware)."""
+    keep = canary_names() if keep is None else set(keep)
     m = root / MARKER
     if not (m.is_file() and m.read_text().strip() == MARKER_TEXT):
         raise PathGuardError(f"{root} has no benign marker; refusing to delete it.")
+    kept = 0
     for child in root.iterdir():
+        if child.name == MARKER:
+            continue
+        if _is_canary(child, keep):
+            kept += 1
+            continue
         c = guard(root, child)
         if c.is_dir() and not _is_link(c):
             shutil.rmtree(c)
-        elif c.name != MARKER:
+        else:
             c.unlink()
-    print(f"[benign] cleaned {root}")
+    print(f"[benign] cleaned {root} (kept the marker and {kept} agent canaries)")
 
 
 # --------------------------------------------------------------------------- #
@@ -206,7 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repeat", type=int, default=1, help="compress/backup: how many times")
     p.add_argument("--count", type=int, default=150, help="copy: number of photos")
     p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--clean", action="store_true", help="delete everything in the lab except the marker")
+    p.add_argument("--clean", action="store_true",
+                   help="delete everything in the lab except the marker and the agent's canaries")
     p.add_argument("--log", default="data/benign_runs.csv", help="ground-truth CSV log")
     a = p.parse_args(argv)
     if not a.profile and not a.clean:
