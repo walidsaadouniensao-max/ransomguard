@@ -193,7 +193,7 @@ def test_attack_skips_files_it_cannot_write(lab, monkeypatch, capsys):
     assert "skipped" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- benign.py and the agent's canaries
+# ---------------------------------------------------------------- benign.py / ransim.py and the agent's canaries
 
 CANARIES = [".~budget_2026.xlsx", "000_contracts.docx"]  # config.yaml agent.canary_names
 
@@ -237,7 +237,38 @@ def test_benign_still_refuses_a_folder_with_other_files(tmp_path, capsys):
     assert not (root / benign.MARKER).exists()
 
 
-def test_benign_canary_names_come_from_config_with_a_fallback(monkeypatch):
-    assert benign.canary_names() == set(CANARIES)  # read from config.yaml
-    monkeypatch.setattr(benign, "load_canary_names", lambda: set())
-    assert benign.canary_names() == set(CANARIES)  # config unreadable: defaults
+def test_canary_names_come_from_config_with_a_fallback(monkeypatch):
+    assert benign.canary_names is ransim.canary_names  # one shared list
+    assert ransim.canary_names() == set(CANARIES)  # read from config.yaml
+    monkeypatch.setattr(ransim, "load_canary_names", lambda: set())
+    assert ransim.canary_names() == set(CANARIES)  # config unreadable: defaults
+
+
+def test_ransim_accepts_a_folder_holding_only_canaries(tmp_path):
+    root = tmp_path / "testlab"
+    root.mkdir()
+    _place_canaries(root)  # the agent started before the lab was generated
+    assert ransim.init_lab(resolve_root(root), files=5, seed=1) is True
+    assert ransim.has_marker(root)
+    assert all((root / n).read_bytes() == b"decoy" for n in CANARIES)
+
+
+def test_ransim_still_refuses_canaries_plus_other_files(tmp_path):
+    root = tmp_path / "my_documents"
+    root.mkdir()
+    _place_canaries(root)
+    (root / "thesis.docx").write_bytes(b"precious")
+    with pytest.raises(PathGuardError):
+        ransim.init_lab(resolve_root(root), files=5, seed=1)
+    assert (root / "thesis.docx").read_bytes() == b"precious"
+    assert not ransim.has_marker(root)
+
+
+def test_attack_encrypts_the_canaries_unless_avoid_canary(tmp_path):
+    for avoid, expected in ((True, 30), (False, 32)):
+        lab = resolve_root(tmp_path / f"testlab_{avoid}")
+        ransim.init_lab(lab, files=30, seed=1)
+        _place_canaries(lab)
+        assert ransim.run_attack(lab, "fast", delay=0, avoid_canary=avoid)["files"] == expected
+        canaries_locked = [(lab / (n + ransim.EXT_LOCKED)).exists() for n in CANARIES]
+        assert canaries_locked == [not avoid] * len(CANARIES)

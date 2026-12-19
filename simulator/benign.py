@@ -41,31 +41,21 @@ import uuid
 from pathlib import Path
 
 try:  # works both as `python simulator/benign.py` and `import simulator.benign`
-    from simulator.ransim import (PathGuardError, _is_link, generate_files, guard, load_canary_names,
-                                  log_run, resolve_root)
+    from simulator.ransim import (PathGuardError, _is_link, canary_names, generate_files, guard,
+                                  is_canary_file, log_run, resolve_root)
 except ImportError:  # pragma: no cover
-    from ransim import PathGuardError, _is_link, generate_files, guard, load_canary_names, log_run, resolve_root
+    from ransim import (PathGuardError, _is_link, canary_names, generate_files, guard, is_canary_file,
+                        log_run, resolve_root)
 
 MARKER = ".benign_root"
 MARKER_TEXT = "benign-lab-v1"
 CORPUS = "corpus"
 PROFILES = ("office", "compress", "backup", "copy")
-# Same names as config.yaml agent.canary_names; used only if the config cannot be read.
-DEFAULT_CANARY_NAMES = {".~budget_2026.xlsx", "000_contracts.docx"}
 
 
 # --------------------------------------------------------------------------- #
 # Lab
 # --------------------------------------------------------------------------- #
-
-def canary_names() -> set[str]:
-    """Names of the agent's decoy files, which benign.py must never touch."""
-    return load_canary_names() or set(DEFAULT_CANARY_NAMES)
-
-
-def _is_canary(path: Path, keep: set[str]) -> bool:
-    return path.name in keep and not path.is_dir()
-
 
 def init_lab(root: Path, files: int, seed: int, keep: set[str] | None = None) -> Path:
     """Create root + marker + a corpus of dummy documents. Returns the corpus dir.
@@ -77,7 +67,7 @@ def init_lab(root: Path, files: int, seed: int, keep: set[str] | None = None) ->
     if root.exists():
         m = root / MARKER
         marked = m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT
-        others = [c for c in root.iterdir() if not _is_canary(c, keep)]
+        others = [c for c in root.iterdir() if not is_canary_file(c, keep)]
         if not marked and others:
             raise PathGuardError(f"{root} is not empty and has no benign marker; refusing.")
     root.mkdir(parents=True, exist_ok=True)
@@ -213,7 +203,7 @@ def clean(root: Path, keep: set[str] | None = None) -> None:
     for child in root.iterdir():
         if child.name == MARKER:
             continue
-        if _is_canary(child, keep):
+        if is_canary_file(child, keep):
             kept += 1
             continue
         c = guard(root, child)
