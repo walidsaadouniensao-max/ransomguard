@@ -15,7 +15,9 @@ Safety:
     inside --root.
   * --root must be a new/empty folder or a folder that already carries the
     ransim marker. A shallow path (C:\\, /home), your home folder or a folder
-    that contains this repository is refused.
+    that contains this repository is refused. The agent's canary files
+    (config.yaml agent.canary_names) do not count: a folder that holds only
+    canaries is treated as empty.
   * The key is kept in <root>/.key, so everything is always reversible.
   * No spreading, persistence, process injection or evasion code.
 
@@ -159,6 +161,8 @@ WORDS = (
 MODES = ("fast", "slow", "smb", "intermittent")
 DEFAULT_DELAY = {"fast": 0.0, "slow": 2.0, "smb": 0.0, "intermittent": 0.0}
 DEFAULT_SMB_ROOT = "/mnt/share/testlab"
+# Same names as config.yaml agent.canary_names; used only if the config cannot be read.
+DEFAULT_CANARY_NAMES = {".~budget_2026.xlsx", "000_contracts.docx"}
 
 
 def sha256_file(path: Path) -> str:
@@ -306,14 +310,19 @@ def has_marker(root: Path) -> bool:
     return m.is_file() and not _is_link(m) and m.read_text().strip() == MARKER_TEXT
 
 
-def init_lab(root: Path, files: int, seed: int) -> bool:
-    """Create the lab if needed. Returns True if files were generated now."""
+def init_lab(root: Path, files: int, seed: int, keep: set[str] | None = None) -> bool:
+    """Create the lab if needed. Returns True if files were generated now.
+
+    A folder that holds only the agent's canaries counts as empty: the agent may
+    have started (and placed them) before the lab was generated.
+    """
     if root.exists():
         if not root.is_dir():
             raise PathGuardError(f"{root} is not a folder")
         if has_marker(root):
             return False
-        if any(root.iterdir()):
+        keep = canary_names() if keep is None else set(keep)
+        if any(not is_canary_file(c, keep) for c in root.iterdir()):
             raise PathGuardError(
                 f"{root} exists, is not empty and has no ransim marker. "
                 "Refusing to touch it: use a new folder such as testlab/."
@@ -340,6 +349,17 @@ def load_canary_names() -> set[str]:
             return set(yaml.safe_load(f)["agent"]["canary_names"])
     except Exception:  # noqa: BLE001 - optional feature
         return set()
+
+
+def canary_names() -> set[str]:
+    """The agent's decoy file names: config.yaml, or the defaults if it cannot be read
+    (so canary handling never silently turns off). Shared with benign.py."""
+    return load_canary_names() or set(DEFAULT_CANARY_NAMES)
+
+
+def is_canary_file(path: Path, names: set[str]) -> bool:
+    """True for a canary the agent placed: exact name, and not a folder."""
+    return path.name in names and not path.is_dir()
 
 
 def iter_lab_files(root: Path):
@@ -395,7 +415,7 @@ def run_attack(root: Path, mode: str, delay: float | None = None, limit: int = 0
                avoid_canary: bool = False) -> dict:
     fernet = load_key(root)
     pause = DEFAULT_DELAY[mode] if delay is None else delay
-    canaries = load_canary_names() if avoid_canary else set()
+    canaries = canary_names() if avoid_canary else set()
     intermittent = mode == "intermittent"
 
     start = time.time()
