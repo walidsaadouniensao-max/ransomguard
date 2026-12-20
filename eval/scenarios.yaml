@@ -1,12 +1,20 @@
-# Owner: A. Evaluation scenarios (3 runs each). Restore the VM snapshot before each run.
-benign:
-  - {name: office,   cmd: "python simulator/benign.py --profile office"}
-  - {name: compress, cmd: "python simulator/benign.py --profile compress"}
-  - {name: backup,   cmd: "python simulator/benign.py --profile backup"}
-  - {name: apt_upgrade, cmd: "sudo apt upgrade -y"}
-attacks:
-  - {name: fast,         cmd: "python simulator/ransim.py --mode fast"}
-  - {name: slow,         cmd: "python simulator/ransim.py --mode slow --delay 2"}
-  - {name: smb,          cmd: "python simulator/ransim.py --mode smb"}
-  - {name: intermittent, cmd: "python simulator/ransim.py --mode intermittent"}
+# Owner: A. Evaluation scenarios (3 runs each). Restore the VM snapshot before each run
+# (or use run_eval.py --reset soft). Placeholders: {attack_root} {benign_root} {repo}.
+#
+# IMPORTANT: benign_root and attack_root must be inside agent.watch_dirs (config.yaml), or the
+# agent never sees the files and the benign runs prove nothing.
+settle_seconds: 40          # wait after each run so the engine finishes its ladder
+timeout_seconds: 180        # a suspended attack never ends by itself: stop it after this
 runs_per_scenario: 3
+benign:
+  - {name: office,      cmd: "python simulator/benign.py --profile office --root {benign_root} --duration 120"}
+  - {name: compress,    cmd: "python simulator/benign.py --profile compress --root {benign_root}"}
+  - {name: backup,      cmd: "python simulator/benign.py --profile backup --root {benign_root}"}
+  - {name: apt_upgrade, cmd: "sudo apt-get upgrade -y", note: "touches system dirs, which are usually NOT watched"}
+attacks:
+  - {name: fast,         cmd: "python simulator/ransim.py --root {attack_root} --mode fast"}
+  - {name: slow,         cmd: "python simulator/ransim.py --root {attack_root} --mode slow --delay 2"}
+  - {name: smb,          cmd: "python simulator/ransim.py --mode smb", root: "/mnt/share/testlab"}
+  - {name: intermittent, cmd: "python simulator/ransim.py --root {attack_root} --mode intermittent"}
+# cleanup after every attack run (soft reset): releases the engine's actions, then decrypts
+cleanup_attack: "python simulator/ransim.py --root {root} --decrypt"
