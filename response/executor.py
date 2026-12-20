@@ -7,9 +7,13 @@ Rules this file enforces:
   * execute() NEVER raises. Every failure becomes ActionResult(ok=False, detail=...).
   * Idempotent: the engine may deliver the same action twice (redelivery after 15 s).
     suspend on a suspended process is fine; kill on a dead process -> ok=False "stale target".
-  * Evidence BEFORE kill: a snapshot of the live process is taken before suspend and kill.
+  * Evidence BEFORE kill: a snapshot of the live process (cwd, cmdline, parents, open files,
+    connections) is taken before suspend and kill. The slower part (hashes, evidence files) is
+    written AFTER the action, and a failure there never stops the action: containment first.
   * DRY-RUN (env RG_DRY_RUN=1 or config response.dry_run: true): nothing dangerous happens,
-    detail starts with "DRY-RUN" and ok=True so the engine ladder still advances.
+    ok=False and the detail starts with "DRY-RUN", so the engine never marks an alert contained
+    when nothing was done (agreed with B and C). The ladder then stops after its first process
+    step: a dry-run exercises suspend (and isolate at CRITICAL) only.
   * ISOLATION is OFF unless RG_ENABLE_ISOLATION=1 (or response.isolation_enabled: true) is set
     on that machine, and it auto-releases (see response/isolate.py).
 """
@@ -26,6 +30,8 @@ from response import isolate, quarantine, safety
 from response.safety import ActionRefused
 
 log = logging.getLogger("ransomguard.executor")
+
+DRY_RUN = "DRY-RUN"
 
 
 def _default_backend():
@@ -63,8 +69,10 @@ class Executor:
         except Exception as e:  # never let an action crash the agent
             log.exception("action %s (%s) failed", action.action_id, action.type.value)
             ok, detail, evidence = False, f"{type(e).__name__}: {e}", None
-        if self.dry_run and ok:
-            detail = f"DRY-RUN: {detail}"
+        if self.dry_run:  # never report success for something that did not happen
+            ok = False
+            if not detail.startswith(DRY_RUN):
+                detail = f"{DRY_RUN}: {detail}"
         log.warning("action %s %s -> ok=%s %s", action.action_id, action.type.value, ok, detail)
         return ActionResult(action_id=action.action_id, ok=ok, detail=detail[:500],
                             evidence_path=evidence, finished_at=self.clock())
@@ -93,13 +101,22 @@ class Executor:
         if why:
             return False, why, None
         t = a.target
-        snap = quarantine.snapshot_process(t, self.cfg)  # evidence BEFORE acting
-        ev = quarantine.write_evidence(t, a.alert_id, self.cfg, snapshot=snap)
         label = f"{t.name} pid={t.pid}"
-        if self.dry_run:
-            return True, f"would {verb} {label}", str(ev)
-        getattr(self.backend, verb)(t)
-        return True, f"{verb} done: {label}", str(ev)
+        note, ev = "", None
+        try:  # live data BEFORE acting (cheap: no hashing)
+            snap = quarantine.snapshot_process(t, self.cfg)
+        except Exception as e:  # evidence must never block containment
+            log.exception("snapshot of %s failed", label)
+            snap, note = None, f"; snapshot failed: {type(e).__name__}: {e}"
+        if not self.dry_run:
+            getattr(self.backend, verb)(t)  # raises (ActionRefused / StaleTarget) on failure
+        try:  # hashes and evidence files AFTER acting, so they do not delay the suspend
+            ev = str(quarantine.write_evidence(t, a.alert_id, self.cfg, snapshot=snap))
+        except Exception as e:
+            log.exception("evidence for %s failed", label)
+            note += f"; evidence failed: {type(e).__name__}: {e}"
+        done = f"would {verb}" if self.dry_run else f"{verb} done:"
+        return True, f"{done} {label}{note}", ev
 
     def _resume(self, a: Action) -> tuple[bool, str, Optional[str]]:
         why = safety.check(a.target, self.cfg, release=True)
@@ -117,12 +134,20 @@ class Executor:
         if why:
             return False, why, None
         files = self._files_touched(t)
+        d = quarantine.evidence_dir(a.alert_id, self.cfg)
+        before = quarantine.read_notes(d)
+        items_before = quarantine.active_items(d)
         ev = quarantine.quarantine(t, a.alert_id, files, cfg=self.cfg, dry_run=self.dry_run)
-        notes = os.path.join(ev, "notes.txt")
-        moved = os.path.isfile(os.path.join(ev, "manifest.json"))
-        detail = "evidence saved and file moved+locked" if moved and not self.dry_run else "evidence saved"
-        if os.path.isfile(notes):
-            detail += "; " + open(notes, encoding="utf-8").read().strip().splitlines()[-1].split("  ", 1)[-1]
+        new_notes = quarantine.read_notes(d)[len(before):]  # only what THIS call wrote
+        moved = len(quarantine.active_items(d)) > len(items_before)
+        if moved:
+            detail = "evidence saved and file moved+locked"
+        elif items_before and not new_notes:
+            detail = "evidence saved; already quarantined"
+        else:
+            detail = "evidence saved"
+        for n in new_notes:
+            detail += "; " + n.removeprefix(f"{DRY_RUN}: ")
         return True, detail, ev
 
     def _release_quarantine(self, a: Action) -> tuple[bool, str, Optional[str]]:
