@@ -1,12 +1,13 @@
 """Owner: A. Record normal activity as HostFeatures JSONL, with B's agent.features (record mode).
 
-    python -m ml.record_baseline record --hours 2 --label office --watch /home/victim/benignlab ...
+    python -m ml.record_baseline record --hours 2 --label office    # watches config agent.watch_dirs
     python -m ml.record_baseline check data/baseline/*.jsonl
 
 NEVER computes features itself: it calls agent.features.record(), the same code the live agent uses.
 Output (not committed): data/baseline/<label>-<UTC time>.jsonl plus <file>.meta.json with the
 watched folders. IMPORTANT: the model only learns what happens inside the watched folders, so the
 folders used here must be the SAME as agent.watch_dirs in config.yaml when the agent runs live.
+So leave --watch out (it defaults to agent.watch_dirs) and run benign.py inside one of them.
 Record 6+ hours of normal use in total (office, browsing, git clone, apt upgrade, compiling, benign.py).
 """
 from __future__ import annotations

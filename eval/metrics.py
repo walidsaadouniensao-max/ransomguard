@@ -9,7 +9,7 @@ All times are UTC epoch seconds on the victim clock (agent clock), except nothin
 from __future__ import annotations
 
 import statistics
-from typing import Callable, Iterable, Optional
+from typing import Iterable, Optional
 
 from common.schemas import Level
 from engine.fusion import ORDER, fuse
@@ -104,21 +104,37 @@ def overall(runs: list[dict]) -> dict:
 
 
 # ---------- ablation: recompute the risk of every stored window with parts switched off ----------
-VARIANTS: dict[str, Callable[[dict], tuple[float, float, float, bool]]] = {
-    # name -> (host, net, ml, canary) taken from a stored score row
-    "rules only (host)": lambda s: (s["host_rule"], 0.0, 0.0, s["host_rule"] >= 0.95),
-    "ML only": lambda s: (0.0, 0.0, s["ml"], False),
-    "rules + ML": lambda s: (s["host_rule"], 0.0, s["ml"], s["host_rule"] >= 0.95),
-    "rules + ML + network": lambda s: (s["host_rule"], s["net_rule"], s["ml"], s["host_rule"] >= 0.95),
+# variant -> the components that stay on. Their fusion weights are rescaled to the full total
+# (fusion_for): with the live weights a variant could never reach the thresholds, e.g. "ML only"
+# topped out at w_ml = 0.3 < medium = 0.4 and stayed LOW even with an ML score of 1.0 everywhere.
+VARIANTS: dict[str, tuple[str, ...]] = {
+    "rules only (host)": ("host",),
+    "ML only": ("ml",),
+    "rules + ML": ("host", "ml"),
+    "rules + ML + network": ("host", "net", "ml"),  # all on: exactly the live engine's weights
 }
 
 
+def fusion_for(cfg: dict, parts: tuple[str, ...]) -> dict:
+    """A copy of cfg whose fusion keeps only `parts`, their weights rescaled to the same total."""
+    f = dict(cfg["fusion"])
+    w = {p: float(f[f"w_{p}"]) for p in ("host", "net", "ml")}
+    kept = sum(w[p] for p in parts)
+    scale = sum(w.values()) / kept if kept > 0 else 0.0  # exactly 1.0 when every part is on
+    for p in w:
+        f[f"w_{p}"] = w[p] * scale if p in parts else 0.0
+    return {**cfg, "fusion": f}
+
+
 def ablation(runs: list[dict], cfg: dict) -> list[dict]:
-    """Detection rate on attack runs, and benign runs / windows flagged HIGH+ per hour, per variant.
-    Uses engine.fusion.fuse with the config thresholds and the stored component scores.
-    Approximation: the canary rule is detected as host_rule >= 0.95 (the score stored for a canary hit)."""
+    """Detection rate on attack runs, and benign windows flagged HIGH+ per hour, per variant.
+    Uses engine.fusion.fuse with the config thresholds, the stored component scores and the
+    rescaled weights. Approximations: the canary rule is detected as host_rule >= 0.95 (the score
+    stored for a canary hit), and the network bonus uses the same window only (the engine also
+    looks at the two neighbouring windows)."""
     rows = []
-    for vname, pick in VARIANTS.items():
+    for vname, parts in VARIANTS.items():
+        vcfg = fusion_for(cfg, parts)
         det = n_att = fp_windows = 0
         hours = 0.0
         for r in runs:
@@ -126,8 +142,10 @@ def ablation(runs: list[dict], cfg: dict) -> list[dict]:
             for s in r.get("scores", []):
                 if not (r["t0"] - WINDOW <= s["window_start"] <= r["t1"] + 60):
                     continue
-                h, n, m, c = pick(s)
-                levels.append(fuse(h, n, m, c, cfg)[1])
+                host = float(s.get("host_rule") or 0.0) if "host" in parts else 0.0
+                net = float(s.get("net_rule") or 0.0) if "net" in parts else 0.0
+                ml = float(s.get("ml") or 0.0) if "ml" in parts else 0.0
+                levels.append(fuse(host, net, ml, "host" in parts and host >= 0.95, vcfg)[1])
             if r["kind"] == "attack":
                 n_att += 1
                 det += any(ORDER[lv] >= ORDER[Level.MEDIUM] for lv in levels)

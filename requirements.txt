@@ -7,7 +7,9 @@ watchdog
 psutil
 numpy
 pandas
-scikit-learn
+# Same minor version where the model is trained and where the engine runs: ml/scorer.py
+# refuses a model saved by another one. 1.9 has wheels for Python 3.11 to 3.15.
+scikit-learn~=1.9.1
 joblib
 cryptography
 streamlit

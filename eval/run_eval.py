@@ -10,6 +10,12 @@ Computes: detection rate, false positives per hour of benign activity, time to d
 contain (until kill), files encrypted before containment, and the ablation table
 (rules only / ML only / rules + ML / + network). See eval/metrics.py for the exact definitions.
 
+Every attack run starts a fresh COPY of simulator/ransim.py from --attacker-dir (default
+/tmp/rg-eval, outside the repo and the watched folders), named after the scenario: {ransim} in
+scenarios.yaml. The agent quarantines the script it finds in the attacker's command line, so the
+copy is moved and locked like a real malware file, and the repo's own simulator/ (protected by
+response/safety.py, benign.py imports ransim) stays intact.
+
 Limits (state them in the report): time to detect has 10 s resolution; the clock of the VM and the
 server must agree (the script prints the offset); the ransim CSV is not written when the attacker
 is killed, so files lost are counted from *.locked files on disk.
@@ -21,6 +27,7 @@ import csv
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -35,6 +42,8 @@ import yaml
 from eval import metrics
 
 DEFAULT_SCENARIOS = Path(__file__).with_name("scenarios.yaml")
+RANSIM = Path(__file__).resolve().parents[1] / "simulator" / "ransim.py"
+DEFAULT_ATTACKER_DIR = "/tmp/rg-eval"
 
 
 class Api:
@@ -127,8 +136,21 @@ def attack_root_of(sc: dict, fallback: str) -> str:
     return sc.get("root") or fallback
 
 
+def attacker_path(attacker_dir: str, name: str, run: int, stamp: int) -> Path:
+    """A unique name per run: a restore from quarantine never collides with a newer copy."""
+    return Path(attacker_dir) / f"ransim-{name}-{run}-{stamp}.py"
+
+
+def prepare_attacker(dst: Path, src: Path = RANSIM) -> str:
+    """Copy ransim.py to dst (outside the repo) and return the path to run."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return str(dst)
+
+
 def run_all(api, spec: dict, host_id: str, *, attack_root: str, benign_root: str, only: Optional[list[str]] = None,
             runs: Optional[int] = None, reset: str = "prompt", dry_run: bool = False,
+            attacker_dir: str = DEFAULT_ATTACKER_DIR,
             runner: Callable = run_command, clock: Callable[[], float] = time.time,
             sleep: Callable[[float], None] = time.sleep, ask: Callable[[str], str] = input,
             log: Callable[[str], None] = print) -> list[dict]:
@@ -141,10 +163,14 @@ def run_all(api, spec: dict, host_id: str, *, attack_root: str, benign_root: str
     results = []
     for kind, sc in todo:
         root = expand(attack_root_of(sc, attack_root), repo=os.getcwd())
-        cmd = expand(sc["cmd"], attack_root=attack_root, benign_root=benign_root, repo=os.getcwd(), root=root)
+        base = expand(sc["cmd"], attack_root=attack_root, benign_root=benign_root, repo=os.getcwd(), root=root)
         for i in range(1, n + 1):
             if reset == "prompt":
                 ask(f"[{sc['name']} run {i}/{n}] Restore the VM snapshot now, then press Enter ")
+            cmd = base
+            if "{ransim}" in base:  # after the prompt: a snapshot restore would remove the copy
+                dst = attacker_path(attacker_dir, sc["name"], i, int(clock()))
+                cmd = expand(base, ransim=dst if dry_run else prepare_attacker(dst))
             log(f"[eval] {kind} {sc['name']} run {i}/{n}: {cmd}")
             if dry_run:
                 continue
@@ -212,6 +238,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     r.add_argument("--host-id")
     r.add_argument("--attack-root", default="/home/victim/testlab")
     r.add_argument("--benign-root", default="/home/victim/benignlab")
+    r.add_argument("--attacker-dir", default=DEFAULT_ATTACKER_DIR,
+                   help="where each attack run gets its fresh copy of ransim.py (outside the repo)")
     r.add_argument("--only", help="comma separated scenario names")
     r.add_argument("--runs", type=int)
     r.add_argument("--reset", choices=["prompt", "soft", "none"], default="prompt")
@@ -239,7 +267,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"[eval] WARNING: this machine's clock differs from the engine by {off:+.1f} s. "
               "Fix it (chrony / VirtualBox guest additions) or the times are wrong.")
     runs = run_all(api, spec, host_id, attack_root=a.attack_root, benign_root=a.benign_root,
-                   only=a.only.split(",") if a.only else None, runs=a.runs, reset=a.reset, dry_run=a.dry_run)
+                   only=a.only.split(",") if a.only else None, runs=a.runs, reset=a.reset, dry_run=a.dry_run,
+                   attacker_dir=a.attacker_dir)
     if not a.dry_run:
         out = Path(a.out)
         out.parent.mkdir(parents=True, exist_ok=True)

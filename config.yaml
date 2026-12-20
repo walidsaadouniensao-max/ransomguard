@@ -17,7 +17,10 @@ hosts:                        # contract C4: joins HostFeatures (host_id) with N
 
 agent:
   host_id: "victim-ubuntu"
-  watch_dirs: ["/home/victim/testlab", "/mnt/share"]
+  # The ML baseline must be recorded on the SAME folders the live agent watches.
+  # benignlab = where simulator/benign.py writes (baseline + benign eval runs).
+  # Create the folders before the agent starts: missing ones are skipped.
+  watch_dirs: ["/home/victim/testlab", "/home/victim/benignlab", "/mnt/share"]
   canary_names: [".~budget_2026.xlsx", "000_contracts.docx"]
   skip_entropy_ext: [".zip", ".7z", ".gz", ".jpg", ".png", ".mp4", ".pdf"]
   entropy_threshold: 7.5
@@ -55,3 +58,9 @@ response:
   protected_processes: [systemd, sshd, Xorg, gnome-shell, dockerd]
   interpreters: [python, python3, bash, sh, node, perl]
   isolation_auto_release_seconds_in_tests: 30
+  dry_run: false              # true = actions only log what they would do (env RG_DRY_RUN overrides)
+  isolation_enabled: false    # OFF by default: turn on in the VM with RG_ENABLE_ISOLATION=1 in agent.env
+  # While isolated the VM still reaches the engine (engine.url: use an IP there, DNS is blocked)
+  # and the "ip:port" entries below. Lab addresses: change them if your network differs.
+  isolation_admin_allow: ["192.168.56.1:22"]   # inbound: that peer -> this VM's port (SSH into the VM)
+  isolation_allow_out: ["192.168.56.1:445"]    # outbound: this VM -> that peer's port (SMB share)

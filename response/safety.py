@@ -33,9 +33,13 @@ _PYTHON_RE = re.compile(r"^pythonw?(\d+(\.\d+)*)?$")
 IDENTITY_TOLERANCE = 1.0
 
 # Files in these places are never quarantined (system binaries, the agent's own code).
+# simulator/ too: benign.py imports ransim.py, and quarantining the repo's copy broke both until a
+# release. To see a real move+lock, run a COPY of ransim from outside the repo (eval/run_eval.py
+# does this for every attack run).
 SYSTEM_DIRS_POSIX = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/boot",
                      "/proc", "/sys", "/dev", "/snap")
-OWN_CODE_DIRS = ("agent", "common", "response", "engine", "ml", "dashboard", "netsensor", "eval", "deploy")
+OWN_CODE_DIRS = ("agent", "common", "response", "engine", "ml", "dashboard", "netsensor", "eval", "deploy",
+                 "simulator")
 
 
 class ActionRefused(Exception):

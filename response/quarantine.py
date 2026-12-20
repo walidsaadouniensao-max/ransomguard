@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,6 +31,8 @@ from common.config import ROOT
 from common.schemas import ProcRef
 from response import safety
 from response.safety import ActionRefused
+
+log = logging.getLogger("ransomguard.quarantine")
 
 MAX_HASH_BYTES = 200 * 1024 * 1024
 MAX_TOUCHED = 2000
@@ -88,7 +91,10 @@ def snapshot_process(target: ProcRef, cfg: Optional[dict] = None) -> Optional[di
     Never overwrites an older snapshot of the same process."""
     path = _snap_path(target, cfg)
     if path.exists():
-        return json.loads(path.read_text())
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            log.warning("unreadable snapshot %s: taking a new one", path)
     try:
         proc = safety.live_process(target)
     except ActionRefused:
@@ -101,7 +107,8 @@ def snapshot_process(target: ProcRef, cfg: Optional[dict] = None) -> Optional[di
         chain.append({"pid": p.pid, "name": _guard(p.name), "cmdline": _guard(p.cmdline, []),
                       "create_time": _guard(p.create_time)})
     conns = []
-    for c in _guard(lambda: proc.net_connections(kind="inet"), []):
+    net_conns = getattr(proc, "net_connections", None) or proc.connections  # psutil >= 6 / older
+    for c in _guard(lambda: net_conns(kind="inet"), []):
         conns.append({"laddr": f"{c.laddr.ip}:{c.laddr.port}" if c.laddr else None,
                       "raddr": f"{c.raddr.ip}:{c.raddr.port}" if c.raddr else None, "status": c.status})
     snap = {
@@ -114,8 +121,11 @@ def snapshot_process(target: ProcRef, cfg: Optional[dict] = None) -> Optional[di
         "open_files": [f.path for f in _guard(proc.open_files, [])][:MAX_TOUCHED],
         "connections": conns,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(snap, indent=2))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(snap, indent=2))
+    except OSError as e:  # keep the live data in memory: the caller still writes the evidence
+        log.warning("cannot save snapshot %s: %s", path, e)
     return snap
 
 
@@ -230,13 +240,16 @@ def quarantine(target: ProcRef, alert_id: str, files_touched: list[str], *, cfg:
     snap = load_snapshot(target, cfg) or snapshot_process(target, cfg)
     cwd = (snap or {}).get("live", {}).get("cwd")
     path, reason = safety.quarantine_target_path(target, cfg, cwd)
+    manifest = _read_manifest(evidence_dir(alert_id, cfg))
+    active = [i for i in manifest["items"] if not i.get("released")]
+    # Idempotent: a redelivered action finds the file already moved (so the script is no longer
+    # where the cmdline says). Return before rewriting the evidence, which would lose its hash.
+    if active and (path is None or any(i["original_path"] == str(path) for i in active)):
+        return str(evidence_dir(alert_id, cfg))
     d = write_evidence(target, alert_id, cfg, files_touched, snap)
     if path is None:
         _note(d, f"nothing moved: {reason}")
         return str(d)
-    manifest = _read_manifest(d)
-    if any(i["original_path"] == str(path) and not i.get("released") for i in manifest["items"]):
-        return str(d)  # idempotent: already quarantined
     if not path.is_file():
         _note(d, f"nothing moved: {path} no longer exists")
         return str(d)
@@ -293,3 +306,16 @@ def _write_manifest(d: Path, m: dict) -> None:
 def _note(d: Path, text: str) -> None:
     with open(d / "notes.txt", "a", encoding="utf-8") as f:
         f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+
+def read_notes(d: Path) -> list[str]:
+    """The texts of notes.txt (timestamps removed), oldest first; [] if there are none."""
+    try:
+        with open(Path(d) / "notes.txt", encoding="utf-8") as f:
+            return [line.rstrip("\n").split("  ", 1)[-1] for line in f if line.strip()]
+    except OSError:
+        return []
+
+
+def active_items(d: Path) -> list[dict]:
+    """Manifest entries that are still in quarantine (not released)."""
+    return [i for i in _read_manifest(Path(d))["items"] if not i.get("released")]
