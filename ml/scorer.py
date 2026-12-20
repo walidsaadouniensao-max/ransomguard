@@ -6,8 +6,9 @@ training), applies the saved StandardScaler + IsolationForest and maps the anoma
 
 STUB MODE: if meta.json says trained_on starts with "stub" and there is no iforest.joblib, score()
 returns 0.0 (so C's engine works before a model exists).
-Any other problem (missing file, wrong feature order, different scikit-learn version) RAISES:
-C's engine catches it, uses ml_score = 0 and writes one warning to the timeline.
+Any other problem (missing file, wrong feature order, different scikit-learn version) RAISES,
+after logging the reason as an error (logger ransomguard.scorer): C's engine catches the exception
+and runs on rules only without saying why, so that log line is the only trace.
 """
 from __future__ import annotations
 
@@ -34,6 +35,13 @@ def _minor(v: str) -> str:
 
 class Scorer:
     def __init__(self, model_dir: str = "ml/model") -> None:
+        try:
+            self._load(model_dir)
+        except Exception as e:
+            log.error("ML model in %s not loaded: %s: %s", model_dir, type(e).__name__, e)
+            raise
+
+    def _load(self, model_dir: str) -> None:
         self.model_dir = str(model_dir)
         d = Path(model_dir)
         if not d.is_absolute() and not d.exists():
