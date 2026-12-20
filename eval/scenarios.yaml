@@ -1,5 +1,7 @@
 # Owner: A. Evaluation scenarios (3 runs each). Restore the VM snapshot before each run
-# (or use run_eval.py --reset soft). Placeholders: {attack_root} {benign_root} {repo}.
+# (or use run_eval.py --reset soft). Placeholders: {attack_root} {benign_root} {repo} {root},
+# and {ransim}: a fresh copy of simulator/ransim.py outside the repo for every attack run, so the
+# agent's quarantine moves and locks the copy, never the repo's own simulator/.
 #
 # IMPORTANT: benign_root and attack_root must be inside agent.watch_dirs (config.yaml), or the
 # agent never sees the files and the benign runs prove nothing.
@@ -12,9 +14,10 @@ benign:
   - {name: backup,      cmd: "python simulator/benign.py --profile backup --root {benign_root}"}
   - {name: apt_upgrade, cmd: "sudo apt-get upgrade -y", note: "touches system dirs, which are usually NOT watched"}
 attacks:
-  - {name: fast,         cmd: "python simulator/ransim.py --root {attack_root} --mode fast"}
-  - {name: slow,         cmd: "python simulator/ransim.py --root {attack_root} --mode slow --delay 2"}
-  - {name: smb,          cmd: "python simulator/ransim.py --mode smb", root: "/mnt/share/testlab"}
-  - {name: intermittent, cmd: "python simulator/ransim.py --root {attack_root} --mode intermittent"}
-# cleanup after every attack run (soft reset): releases the engine's actions, then decrypts
+  - {name: fast,         cmd: "python {ransim} --root {attack_root} --mode fast"}
+  - {name: slow,         cmd: "python {ransim} --root {attack_root} --mode slow --delay 2"}
+  - {name: smb,          cmd: "python {ransim} --mode smb", root: "/mnt/share/testlab"}
+  - {name: intermittent, cmd: "python {ransim} --root {attack_root} --mode intermittent"}
+# cleanup after every attack run (soft reset): releases the engine's actions, then decrypts.
+# It uses the repo's own ransim.py, which is never quarantined.
 cleanup_attack: "python simulator/ransim.py --root {root} --decrypt"
