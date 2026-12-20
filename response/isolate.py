@@ -2,10 +2,14 @@
 
 Linux: nftables table `ransomguard`. Windows: netsh advfirewall.
 Always reversible. Safety nets (so you cannot lock yourself out while testing):
-  * refuses when the engine address is loopback or cannot be resolved,
+  * refuses when the engine address is loopback or cannot be resolved. Use an IP in engine.url
+    on the VM: isolation also blocks DNS, so the agent could not resolve a host name any more,
   * auto-release timer (config response.isolation_auto_release_seconds_in_tests, 30 s by
-    default; set env RG_ISOLATION_AUTO_RELEASE=0 for a real demo without the timer),
-  * optional response.isolation_admin_allow: ["192.168.56.1:22"] keeps your SSH open in tests.
+    default; set env RG_ISOLATION_AUTO_RELEASE=0 for a real demo without the timer). Linux only.
+    When it fires, nothing tells the engine: the dashboard still shows the host as isolated,
+  * two allow lists of "ip:port" entries that stay open while isolated (config response.*):
+      isolation_admin_allow  INBOUND:  that peer may connect to this host's port (SSH into the VM)
+      isolation_allow_out    OUTBOUND: this host may connect to that peer's port (the SMB share)
 """
 from __future__ import annotations
 
@@ -48,6 +52,28 @@ def auto_release_seconds(cfg: Optional[dict]) -> int:
     if env is not None and env.strip() != "":
         return max(0, int(env))
     return int(response_cfg(cfg).get("isolation_auto_release_seconds_in_tests", DEFAULT_AUTO_RELEASE))
+
+
+def parse_endpoint(entry: str) -> tuple[str, int]:
+    """"ip:port" or "[ipv6]:port" -> (ip, port). Raises ValueError on anything else."""
+    host, sep, port = str(entry).strip().rpartition(":")
+    if not sep or not host:
+        raise ValueError(f"bad allow-list entry {entry!r}: expected ip:port")
+    ip = str(ipaddress.ip_address(host.strip("[]")))
+    p = int(port)
+    if not 0 < p < 65536:
+        raise ValueError(f"bad port in allow-list entry {entry!r}")
+    return ip, p
+
+
+def allow_lists(cfg: Optional[dict]) -> tuple[list[str], list[str]]:
+    """(isolation_admin_allow, isolation_allow_out) from the config, each entry validated."""
+    r = response_cfg(cfg)
+    admin = [str(e) for e in (r.get("isolation_admin_allow") or [])]
+    out = [str(e) for e in (r.get("isolation_allow_out") or [])]
+    for e in admin + out:
+        parse_endpoint(e)
+    return admin, out
 
 
 def isolation_enabled(cfg: Optional[dict]) -> bool:

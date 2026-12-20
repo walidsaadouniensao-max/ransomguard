@@ -198,3 +198,52 @@ def test_real_linux_backend(rcfg, victim):
     assert psutil.Process(proc.pid).status() != psutil.STATUS_STOPPED
     assert ex.execute(action(ActionType.kill, t)).ok
     assert proc.wait(timeout=5) is not None
+
+
+# ---------- isolation ----------
+def test_isolation_is_off_unless_enabled(rcfg):
+    b = FakeBackend()
+    r = executor.Executor(rcfg, dry_run=False, backend=b).execute(action(ActionType.isolate))
+    assert not r.ok and "isolation disabled" in r.detail and b.calls == []
+
+
+def test_isolation_passes_both_allow_lists_and_the_timer(rcfg, monkeypatch):
+    monkeypatch.setenv("RG_ENABLE_ISOLATION", "1")
+    rcfg["response"].update(isolation_admin_allow=["192.168.56.1:22"], isolation_allow_out=["192.168.56.1:445"])
+    b = FakeBackend()
+    ex = executor.Executor(rcfg, dry_run=False, backend=b)
+    r = ex.execute(action(ActionType.isolate))
+    assert r.ok, r.detail
+    assert b.calls == [("isolate", "192.168.56.1", 8000, {"admin_allow": ["192.168.56.1:22"],
+                                                           "allow_out": ["192.168.56.1:445"],
+                                                           "auto_release_seconds": 30})]
+    assert r.detail == ("isolated except engine 192.168.56.1:8000, in 192.168.56.1:22, "
+                        "out 192.168.56.1:445, auto-release in 30s")
+    assert ex.execute(action(ActionType.release_isolation)).detail == "isolation released"
+
+
+def test_isolation_without_timer_support(rcfg, monkeypatch):
+    monkeypatch.setenv("RG_ENABLE_ISOLATION", "1")
+    b = FakeBackend()
+    b.SUPPORTS_AUTO_RELEASE = False          # like actions_windows
+    r = executor.Executor(rcfg, dry_run=False, backend=b).execute(action(ActionType.isolate))
+    assert r.ok and b.calls[0][3]["auto_release_seconds"] == 0
+    assert r.detail.endswith("NO auto-release (not supported on this OS)")
+
+
+def test_isolation_refusals(rcfg, monkeypatch):
+    monkeypatch.setenv("RG_ENABLE_ISOLATION", "1")
+    b = FakeBackend()
+    loop = dict(rcfg, engine={"url": "http://127.0.0.1:8000"})
+    assert "loopback" in executor.Executor(loop, dry_run=False, backend=b).execute(action(ActionType.isolate)).detail
+    rcfg["response"]["isolation_allow_out"] = ["192.168.56.1"]          # no port
+    r = executor.Executor(rcfg, dry_run=False, backend=b).execute(action(ActionType.isolate))
+    assert not r.ok and r.detail.startswith("ValueError") and b.calls == []
+
+
+def test_isolation_dry_run(rcfg, monkeypatch):
+    monkeypatch.setenv("RG_ENABLE_ISOLATION", "1")
+    b = FakeBackend()
+    r = executor.Executor(rcfg, dry_run=True, backend=b).execute(action(ActionType.isolate))
+    assert not r.ok and r.detail.startswith("DRY-RUN: would isolate except engine 192.168.56.1:8000")
+    assert b.calls == []

@@ -15,7 +15,8 @@ Rules this file enforces:
     when nothing was done (agreed with B and C). The ladder then stops after its first process
     step: a dry-run exercises suspend (and isolate at CRITICAL) only.
   * ISOLATION is OFF unless RG_ENABLE_ISOLATION=1 (or response.isolation_enabled: true) is set
-    on that machine, and it auto-releases (see response/isolate.py).
+    on that machine. It keeps the engine and the config's allow lists open, and on Linux it
+    auto-releases (see response/isolate.py).
 """
 from __future__ import annotations
 
@@ -162,13 +163,17 @@ class Executor:
             return False, ("isolation disabled on this machine "
                            "(set RG_ENABLE_ISOLATION=1 in the VM's agent.env to enable it)"), None
         ip, port = isolate.engine_endpoint(self.cfg)  # refuses loopback / unresolvable
-        secs = isolate.auto_release_seconds(self.cfg)
-        extra = list(safety.response_cfg(self.cfg).get("isolation_admin_allow", []))
+        admin, out = isolate.allow_lists(self.cfg)     # raises ValueError on a bad entry
+        timer_ok = bool(getattr(self.backend, "SUPPORTS_AUTO_RELEASE", False))
+        secs = isolate.auto_release_seconds(self.cfg) if timer_ok else 0
+        kept = f"engine {ip}:{port}" + "".join(f", in {e}" for e in admin) + "".join(f", out {e}" for e in out)
+        timer = (f"auto-release in {secs}s" if secs else "NO auto-release") if timer_ok \
+            else "NO auto-release (not supported on this OS)"
         if self.dry_run:
-            return True, f"would isolate except {ip}:{port} (auto-release {secs}s)", None
-        kw = {"admin_allow": extra, "auto_release_seconds": secs} if self.backend.__name__.endswith("linux") else {}
-        isolate.isolate(ip, port, backend=self.backend, **kw)
-        return True, f"isolated except {ip}:{port}" + (f", auto-release in {secs}s" if secs else ", NO auto-release"), None
+            return True, f"would isolate except {kept}, {timer}", None
+        isolate.isolate(ip, port, backend=self.backend, admin_allow=admin, allow_out=out,
+                        auto_release_seconds=secs)
+        return True, f"isolated except {kept}, {timer}", None
 
     def _release_isolation(self) -> tuple[bool, str, Optional[str]]:
         if self.dry_run:
