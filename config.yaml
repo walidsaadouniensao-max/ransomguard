@@ -12,7 +12,7 @@ engine:
 
 hosts:                        # contract C4: joins HostFeatures (host_id) with NetFeatures (IP)
   victim-ubuntu:
-    ips: ["192.168.56.101"]
+    ips: ["192.168.68.7"]
     os: linux
 
 agent:
@@ -62,5 +62,5 @@ response:
   isolation_enabled: false    # OFF by default: turn on in the VM with RG_ENABLE_ISOLATION=1 in agent.env
   # While isolated the VM still reaches the engine (engine.url: use an IP there, DNS is blocked)
   # and the "ip:port" entries below. Lab addresses: change them if your network differs.
-  isolation_admin_allow: ["192.168.56.1:22"]   # inbound: that peer -> this VM's port (SSH into the VM)
-  isolation_allow_out: ["192.168.56.1:445"]    # outbound: this VM -> that peer's port (SMB share)
+  isolation_admin_allow: ["192.168.68.1:22"]   # inbound: that peer -> this VM's port (SSH into the VM)
+  isolation_allow_out: ["192.168.68.1:445"]    # outbound: this VM -> that peer's port (SMB share)
