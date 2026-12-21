@@ -44,6 +44,16 @@ class FakeApi:
         FakeApi.calls.append(("release", host_id))
         return {"ok": True, "actions_queued": 1}
 
+    def status(self):
+        return {"ok": True, "server_time": 0.0, "ml": "stub", "separate_analyst_token": False}
+
+    def allowlist(self):
+        return [{"key": "/usr/bin/python3::python3 benign.py", "added_at": 1.0}]
+
+    def remove_allowlist(self, key):
+        FakeApi.calls.append(("unallow", key))
+        return {"ok": True, "key": key}
+
 
 @pytest.fixture
 def fake_api(monkeypatch):
@@ -170,4 +180,21 @@ def test_engine_down_shows_a_clear_message(monkeypatch):
     monkeypatch.setattr(client, "Api", DownApi)
     at = AppTest.from_file(APP, default_timeout=20).run()
     assert any("not reachable at http://192.168.56.1:8000" in w.value for w in at.warning)
+    assert not at.exception
+
+
+def test_sidebar_says_when_ml_is_off(fake_api):
+    at = AppTest.from_file(APP, default_timeout=20).run()
+    sidebar = " ".join(m.value for m in at.sidebar.markdown) + " ".join(c.value for c in at.sidebar.caption)
+    assert "ML off" in sidebar and "stay at MEDIUM" in sidebar
+    assert not at.exception
+
+
+def test_allowlist_entry_can_be_removed(fake_api):
+    at = AppTest.from_file(APP, default_timeout=20).run()
+    at.sidebar.radio[0].set_value("Alerts").run()
+    remove = [b for b in at.button if b.key and b.key.startswith("allow_rm_")]
+    assert len(remove) == 1
+    remove[0].click().run()
+    assert ("unallow", "/usr/bin/python3::python3 benign.py") in FakeApi.calls
     assert not at.exception

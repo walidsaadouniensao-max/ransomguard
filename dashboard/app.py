@@ -9,6 +9,7 @@ Host status: the engine's state only reflects alerts and actions, so the dashboa
 checks when the agent last sent a window (dashboard.metrics.host_rows). A host whose
 agent stopped reporting shows AGENT OFFLINE instead of OK.
 """
+import hashlib
 import html
 import time
 from pathlib import Path
@@ -20,7 +21,7 @@ import streamlit as st
 
 from common.config import load_config
 from dashboard.client import Api
-from dashboard.metrics import format_age, host_rows, relative_times, timeline_metrics
+from dashboard.metrics import clock_note, format_age, host_rows, relative_times, timeline_metrics
 
 st.set_page_config(page_title="RansomGuard", page_icon="🛡️", layout="wide")
 CFG = load_config()
@@ -64,6 +65,7 @@ CSS = """
 .rg-dot {display:inline-block; width:.6rem; height:.6rem; border-radius:50%;
          background:var(--c); margin-right:.35rem;}
 .rg-hint {color:#94a3b8; font-size:.8rem;}
+.rg-warn {color:#f59e0b; font-size:.8rem;}
 </style>
 """
 
@@ -135,13 +137,16 @@ def host_card(h: dict) -> str:
     agent_colour = {"online": "#22c55e", "offline": "#ef4444"}.get(h["agent"], "#64748b")
     ips = ", ".join(h["ips"]) or "no IP in config"
     alerts = h["open_alerts"]
+    clock = clock_note(h.get("clock_offset"))
     return (
         f'<div class="rg-card" style="--c:{colour}">'
         f'<div class="top"><span class="name">{html.escape(h["host_id"])}</span>{pill(h["status"], colour)}</div>'
         f'<div class="meta"><span class="rg-dot" style="--c:{agent_colour}"></span>'
         f'agent {html.escape(h["agent"])} · last window {html.escape(format_age(h["age"]))}<br>'
         f'{html.escape(ips)} · {alerts} open alert{"s" if alerts != 1 else ""}<br>'
-        f'<span class="rg-hint">{html.escape(why)}</span></div></div>')
+        f'<span class="rg-hint">{html.escape(why)}</span>'
+        + (f'<br><span class="rg-warn">{html.escape(clock)}: timeline times are shifted</span>' if clock else "")
+        + '</div></div>')
 
 
 @guarded
@@ -221,7 +226,8 @@ def alerts_page():
     st.markdown("##### Analyst actions")
     b1, b2, b3 = st.columns(3)
     with b1:
-        st.caption("Keep containment and evidence.")
+        st.caption("Keep containment and evidence. After a release or a false positive, "
+                   "Confirm puts containment back.")
         if st.button("Confirm", key="confirm", type="primary", use_container_width=True):
             result = api.verdict(alert["alert_id"], "confirmed")
             if result.get("status") != "confirmed":
@@ -241,6 +247,26 @@ def alerts_page():
             if not out.get("ok"):
                 raise RuntimeError("Engine did not confirm the release request")
             st.success(f'Release requested for {alert["host_id"]} ({out.get("actions_queued", 0)} actions).')
+    allowlist_panel()
+
+
+def allowlist_panel() -> None:
+    """Targets marked false positive get no more process actions: show them, allow removal."""
+    try:
+        entries = api.allowlist()
+    except Exception:          # older engine without the route
+        return
+    with st.expander(f"Allowlist ({len(entries)})"):
+        st.caption("A false positive allowlists the program and command line: it gets no more "
+                   "suspend, kill or quarantine. Remove an entry to watch it again.")
+        if not entries:
+            st.caption("Empty.")
+        for e in entries:
+            c1, c2 = st.columns([5, 1])
+            c1.code(e["key"], language=None)
+            if c2.button("Remove", key="allow_rm_" + hashlib.sha1(e["key"].encode()).hexdigest()[:12]):
+                api.remove_allowlist(e["key"])
+                st.success("Removed from the allowlist.")
 
 
 @guarded
@@ -255,6 +281,13 @@ def timeline_page():
     c1.metric("Time to detect", fmt(m["time_to_detect"]))
     c2.metric(f'Time to contain ({m["contained_by"] or "-"})', fmt(m["time_to_contain"]))
     c3.metric("Level", alert["level"])
+    try:
+        rows = host_rows(api.hosts(), {}, time.time(), WINDOW_SECONDS)
+        note = next((clock_note(r["clock_offset"]) for r in rows if r["host_id"] == alert["host_id"]), None)
+    except Exception:
+        note = None
+    if note:
+        st.caption(f"{note}: time to detect mixes the two clocks and is off by about that much.")
     rel = relative_times(events)
     if not rel:
         st.info("No timeline events yet.")
@@ -311,15 +344,39 @@ def evidence_page():
             st.caption(f"Evidence is on the victim VM at {p}. Copy or mount that folder to read it here.")
 
 
+ML_NOTES = {"stub": "No trained model (ml/model has only the stub meta.json).",
+            "off": "The ML scorer could not be loaded (see the engine log).",
+            "error": "ML scoring failed (see the engine log)."}
+
+
 def sidebar_status() -> None:
+    status = None
     try:
-        api.hosts()
-        st.sidebar.markdown(f'<span class="rg-dot" style="--c:#22c55e"></span>Engine connected',
+        try:
+            status = api.status()
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+            api.hosts()                    # older engine without /v1/status
+        st.sidebar.markdown('<span class="rg-dot" style="--c:#22c55e"></span>Engine connected',
                             unsafe_allow_html=True)
     except Exception as exc:
-        st.sidebar.markdown(f'<span class="rg-dot" style="--c:#ef4444"></span>Engine unreachable',
+        st.sidebar.markdown('<span class="rg-dot" style="--c:#ef4444"></span>Engine unreachable',
                             unsafe_allow_html=True)
         st.sidebar.caption(explain_error(exc))
+    if isinstance(status, dict):
+        ml = status.get("ml")
+        if ml == "on":
+            st.sidebar.markdown('<span class="rg-dot" style="--c:#22c55e"></span>ML model loaded',
+                                unsafe_allow_html=True)
+        elif ml:
+            st.sidebar.markdown('<span class="rg-dot" style="--c:#f59e0b"></span>ML off, rules only',
+                                unsafe_allow_html=True)
+            st.sidebar.caption(ML_NOTES.get(ml, "") + " Without a canary hit or network evidence, "
+                               "alerts stay at MEDIUM.")
+        if status.get("separate_analyst_token") is False:
+            st.sidebar.caption("The agent and the dashboard share one token. Set RG_ANALYST_TOKEN "
+                               "for the engine and the dashboard to separate them.")
     st.sidebar.caption(f"{api.url} · refresh every {REFRESH} s")
 
 

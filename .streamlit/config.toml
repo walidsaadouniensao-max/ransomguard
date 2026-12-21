@@ -5,3 +5,8 @@ primaryColor = "#38bdf8"
 backgroundColor = "#0b1220"
 secondaryBackgroundColor = "#111a2e"
 textColor = "#e2e8f0"
+
+[server]
+# Only this PC can open the dashboard: it has no login and its buttons release containment.
+# To reach it from another machine on purpose: --server.address 0.0.0.0 (trusted network only).
+address = "127.0.0.1"

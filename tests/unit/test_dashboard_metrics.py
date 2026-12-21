@@ -43,7 +43,7 @@ def test_relative_times():
 
 
 # ---------- host status ----------
-from dashboard.metrics import agent_status, format_age, host_rows  # noqa: E402
+from dashboard.metrics import agent_status, clock_note, format_age, host_rows  # noqa: E402
 
 
 def test_agent_is_online_while_windows_arrive():
@@ -80,7 +80,24 @@ def test_containment_stays_visible_when_agent_is_offline():
 def test_configured_host_that_never_reported():
     rows = host_rows([], {"victim-ubuntu": {"ips": ["192.168.56.101"]}}, now=1.0)
     assert rows == [{"host_id": "victim-ubuntu", "last_seen": None, "state": None, "open_alerts": 0,
-                     "agent": "never", "age": None, "status": "NO DATA", "ips": ["192.168.56.101"]}]
+                     "agent": "never", "age": None, "status": "NO DATA", "ips": ["192.168.56.101"],
+                     "clock_offset": None}]
+
+
+def test_engine_receive_time_wins_over_a_wrong_vm_clock():
+    """VM clock 1 hour behind: its windows look old, but the engine got one 5 s ago."""
+    hosts = [{"host_id": "victim", "last_seen": 9_983.0 - 3600, "last_received": 9_995.0,
+              "state": "OK", "open_alerts": 0}]
+    row = host_rows(hosts, {}, now=10_000.0)[0]
+    assert row["agent"] == "online" and row["status"] == "OK"
+    assert round(row["clock_offset"]) == -3600
+    assert clock_note(row["clock_offset"]) == "VM clock about 3600 s behind the engine"
+
+
+def test_receive_time_also_detects_a_stopped_agent():
+    hosts = [{"host_id": "victim", "last_seen": 9_000.0, "last_received": 9_012.0, "state": "OK", "open_alerts": 0}]
+    row = host_rows(hosts, {}, now=10_000.0)[0]
+    assert row["status"] == "AGENT OFFLINE" and clock_note(row["clock_offset"]) is None
 
 
 def test_format_age():
