@@ -1,16 +1,16 @@
-"""Owner: C. Thin client for the engine API used by the dashboard."""
+"""Owner: C. Thin client for the engine API used by the dashboard (sends the analyst token)."""
 from typing import Optional
 
 import requests
 
-from common.config import load_config
+from common.config import analyst_token, load_config
 
 
 class Api:
     def __init__(self, cfg: Optional[dict] = None) -> None:
         cfg = cfg or load_config()
         self.url = cfg["engine"]["url"]
-        self.headers = {"X-RG-Token": cfg["engine"]["token"]}
+        self.headers = {"X-RG-Token": analyst_token(cfg)}
 
     def _get(self, path: str, **params):
         r = requests.get(f"{self.url}{path}", headers=self.headers, params=params or None, timeout=3)
@@ -45,3 +45,14 @@ class Api:
 
     def release_host(self, host_id: str) -> dict:
         return self._post(f"/v1/hosts/{host_id}/release")
+
+    def status(self) -> dict:
+        return self._get("/v1/status")
+
+    def allowlist(self) -> list[dict]:
+        return self._get("/v1/allowlist")
+
+    def remove_allowlist(self, key: str) -> dict:
+        r = requests.delete(f"{self.url}/v1/allowlist", headers=self.headers, params={"key": key}, timeout=3)
+        r.raise_for_status()
+        return r.json()

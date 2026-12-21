@@ -10,6 +10,10 @@ is queued only when the previous one has a result.
 A process step that fails (stale target, refused by safety) blocks the remaining
 process steps; the host-level step (isolate) is still queued. Allowlisted targets
 get no process actions. Alerts without a target (network-only) only get isolate.
+
+Releases (resume, release_quarantine, release_isolation) undo the step they release:
+if an alert becomes active again afterwards (the analyst confirms it after a release),
+the released steps are queued again. Cancelled actions never ran and count as absent.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -25,6 +29,11 @@ LADDER: dict[Level, list[ActionType]] = {
     Level.CRITICAL: [ActionType.suspend, ActionType.kill, ActionType.quarantine, ActionType.isolate],
 }
 HOST_LEVEL = {ActionType.isolate, ActionType.release_isolation}
+PROCESS_STEPS = (ActionType.suspend, ActionType.kill, ActionType.quarantine)
+# release type -> the step it undoes
+UNDOES = {ActionType.resume: ActionType.suspend,
+          ActionType.release_quarantine: ActionType.quarantine,
+          ActionType.release_isolation: ActionType.isolate}
 
 
 @dataclass
@@ -52,12 +61,37 @@ def target_key(target: Optional[ProcRef]) -> Optional[str]:
     return f"{target.exe or target.name}::{' '.join(target.cmdline)}"
 
 
+def effective(states: list[ActionState]) -> dict[ActionType, ActionState]:
+    """Latest state of each ladder step, in queue order. Cancelled actions never ran. A release
+    that is queued, sent or done (not failed) undoes its step, which then counts as absent."""
+    latest: dict[ActionType, ActionState] = {}
+    for s in states:
+        if s.status == "cancelled":
+            continue
+        undone = UNDOES.get(s.action.type)
+        if undone is not None:
+            if s.status != "failed":
+                latest.pop(undone, None)
+            continue
+        latest[s.action.type] = s
+    return latest
+
+
+def target_stopped(states: list[ActionState]) -> bool:
+    """The alert's process can no longer be the one writing: suspended (not resumed since) or
+    killed, or a process step failed (the process is gone or protected)."""
+    for t, s in effective(states).items():
+        if t in (ActionType.suspend, ActionType.kill) and s.status == "done":
+            return True
+        if t in PROCESS_STEPS and s.status == "failed":
+            return True
+    return False
+
+
 def decide(alert: Alert, states: list[ActionState], allowlisted: bool = False,
            now: Optional[float] = None) -> list[Action]:
     """Return the next action(s) to queue for this alert (empty = nothing to do or waiting)."""
-    latest: dict[ActionType, ActionState] = {}
-    for s in states:
-        latest[s.action.type] = s
+    latest = effective(states)
 
     process_blocked = False
     for step in LADDER[alert.level]:
@@ -79,23 +113,22 @@ def maybe_resume(alert: Alert, states: list[ActionState], calm_windows: int,
     """MEDIUM only: after calm windows, resume a suspended process that was never killed."""
     if alert.level != Level.MEDIUM or alert.target is None or calm_windows < calm_needed:
         return None
-    types = {s.action.type: s for s in states}
-    suspended = ActionType.suspend in types and types[ActionType.suspend].status == "done"
-    if suspended and ActionType.kill not in types and ActionType.resume not in types:
+    eff = effective(states)                       # a queued resume already removed the suspend
+    suspend = eff.get(ActionType.suspend)
+    if suspend is not None and suspend.status == "done" and ActionType.kill not in eff:
         return new_action(ActionType.resume, alert, now)
     return None
 
 
 def release_actions(alert: Alert, states: list[ActionState], now: Optional[float] = None) -> list[Action]:
-    """Undo what was done (false positive, or release by the analyst)."""
-    done = {s.action.type for s in states if s.status == "done"}
-    queued = {s.action.type for s in states}
+    """Undo what is in effect (false positive, or release by the analyst). A step whose
+    release is already queued, sent or done is not released twice; a failed release is retried."""
+    done = {t for t, s in effective(states).items() if s.status == "done"}
     out: list[Action] = []
-    if (ActionType.suspend in done and ActionType.kill not in done
-            and ActionType.resume not in queued and alert.target is not None):
+    if ActionType.suspend in done and ActionType.kill not in done and alert.target is not None:
         out.append(new_action(ActionType.resume, alert, now))
-    if ActionType.quarantine in done and ActionType.release_quarantine not in queued:
+    if ActionType.quarantine in done:
         out.append(new_action(ActionType.release_quarantine, alert, now))
-    if ActionType.isolate in done and ActionType.release_isolation not in queued:
+    if ActionType.isolate in done:
         out.append(new_action(ActionType.release_isolation, alert, now))
     return out

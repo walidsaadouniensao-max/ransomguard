@@ -285,7 +285,10 @@ class Agent:
                     ts=time.time(), host_id=self.host_id, kind=TimelineKind.action_done,
                     summary=f"fast path suspend {target.name} pid={target.pid}: "
                             f"{'ok' if result.ok else 'failed'}",
-                    data={"action": action.model_dump(mode="json"),
+                    # action_type / ok: read by the dashboard's time to contain (the engine
+                    # links this event to the canary's alert)
+                    data={"action_type": action.type.value, "ok": result.ok, "fast_path": True,
+                          "action": action.model_dump(mode="json"),
                           "result": result.model_dump(mode="json")}))
         self.client.post_timeline(events)
         return result

@@ -83,7 +83,8 @@ def test_sanitized_zeek_replay_correlates_in_engine_and_dashboard_api(cfg, monke
     monkeypatch.setattr("dashboard.client.Api", lambda: dashboard_api)
     at = AppTest.from_file(str(ROOT / "dashboard" / "app.py"), default_timeout=20).run()
     assert not at.exception
-    assert {metric.label for metric in at.metric} >= {"Hosts", "Open alerts"}
-    at.sidebar.radio[0].set_value("Alerts").run()
+    rendered = " ".join(m.value for m in at.markdown)
+    assert 'data-status="ISOLATED"' in rendered and ">Isolated<" in rendered
+    at.radio(key="page").set_value("Alerts").run()
     assert not at.exception
     assert any(alert_id in str(frame.value) for frame in at.dataframe)

@@ -10,4 +10,4 @@ engine:
 	python3 -m uvicorn engine.api:app --host 127.0.0.1 --port 8000
 
 dashboard:
-	python3 -m streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501
+	python3 -m streamlit run dashboard/app.py --server.address 127.0.0.1 --server.port 8501

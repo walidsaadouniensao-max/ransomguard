@@ -29,9 +29,9 @@ The real engine is `engine.api`; the integration stub remains available separate
 `python3 -m uvicorn engine.stub_api:app --port 8000`. The API token comes from
 `config.yaml` (`engine.token`) or the `RG_TOKEN` environment variable. For a local secret,
 set `RG_TOKEN` in the shell rather than putting a real token in a committed config file.
-The dashboard listens on `0.0.0.0:8501` so other devices on the LAN can reach it at
-`http://<this-computer-LAN-IP>:8501`; allow that port only on a trusted network. The engine
-remains bound to `127.0.0.1:8000` and is accessed by the dashboard locally.
+The dashboard listens on `127.0.0.1:8501` only: it has no login and its buttons release
+containment, so open it on the machine that runs it. Its pages (Overview, Alerts, Timeline,
+Evidence) are described in `docs/ENGINE.md`.
 
 ## Layout and owners
 

@@ -8,6 +8,7 @@ Every public method takes the pipeline lock, so API threads never interleave.
 Network features are matched to the host through config `hosts:` (contract C4). A window
 is evaluated when the host features arrive, and again when late network features arrive.
 """
+import json
 import logging
 import threading
 from typing import Callable, Optional
@@ -33,6 +34,40 @@ ACTIVE_STATUSES = (AlertStatus.open, AlertStatus.contained, AlertStatus.confirme
 # Timeline kinds that describe the attack itself; they are attached to the alert they lead to.
 SUSPICIOUS_KINDS = (TimelineKind.canary_hit.value, TimelineKind.burst.value,
                     TimelineKind.rule_fired.value, TimelineKind.ml_anomaly.value)
+# ...plus the agent's own fast-path actions (action_done without an alert_id).
+ATTACH_KINDS = SUSPICIOUS_KINDS + (TimelineKind.action_done.value,)
+INACTIVE_UNDO = (AlertStatus.false_positive, AlertStatus.released)
+
+
+def _reason_key(reason: str) -> tuple[str, float]:
+    """'ext_changes>=20 (got 48)' -> ('ext_changes>=20', 48.0); 'ml_score 0.93' -> ('ml_score', 0.93)."""
+    head, sep, tail = reason.partition(" (got ")
+    try:
+        if sep:
+            return head, float(tail.rstrip(")"))
+        if reason.startswith("ml_score "):
+            return "ml_score", float(reason.split()[1])
+    except (IndexError, ValueError):
+        pass
+    return reason, 0.0
+
+
+def merge_reasons(old: list[str], new: list[str]) -> list[str]:
+    """One reason per rule, keeping the highest value seen (the list no longer grows every window)."""
+    out: list[str] = []
+    where: dict[str, int] = {}
+    for r in old + new:
+        key, value = _reason_key(r)
+        if key not in where:
+            where[key] = len(out)
+            out.append(r)
+        elif value > _reason_key(out[where[key]])[1]:
+            out[where[key]] = r
+    return out
+
+
+def _same_proc(a, b) -> bool:
+    return a is not None and b is not None and (a.pid, a.create_time) == (b.pid, b.create_time)
 
 
 class Pipeline:
@@ -58,6 +93,14 @@ class Pipeline:
         self.store.add_timeline(TimelineEvent(
             ts=self.now() if ts is None else ts, host_id=host_id, alert_id=alert_id,
             kind=kind, summary=summary, data=data or {}))
+
+    def ml_status(self) -> str:
+        """on | stub (meta.json only, scores 0) | off (no scorer) | error (scoring failed)."""
+        if self.scorer is None:
+            return "off"
+        if self._ml_warned:
+            return "error"
+        return "stub" if getattr(self.scorer, "stub", False) else "on"
 
     def _ml(self, hf: HostFeatures) -> float:
         if self.scorer is None:
@@ -88,10 +131,71 @@ class Pipeline:
         allowed = bool(key and self.store.is_allowed(key))
         self._queue(policy.decide(alert, self._states(alert.alert_id), allowlisted=allowed, now=self.now()))
 
+    def _isolation_held_by_other(self, alert: Alert) -> bool:
+        """Another active alert of the host has isolation done or on its way."""
+        for other in self.store.list_alerts(host_id=alert.host_id):
+            if other.alert_id == alert.alert_id or other.status not in ACTIVE_STATUSES:
+                continue
+            st = policy.effective(self._states(other.alert_id)).get(ActionType.isolate)
+            if st is not None and st.status in ("pending", "delivered", "done"):
+                return True
+        return False
+
+    def _undo_actions(self, alert: Alert) -> list[Action]:
+        """Release what this alert did. Isolation is per host: keep it while another active
+        alert of the host still needs it."""
+        acts = policy.release_actions(alert, self._states(alert.alert_id), self.now())
+        if (any(a.type == ActionType.release_isolation for a in acts)
+                and self._isolation_held_by_other(alert)):
+            acts = [a for a in acts if a.type != ActionType.release_isolation]
+        return acts
+
+    def _isolating_alert(self, host_id: str) -> Optional[Alert]:
+        """The alert whose done `isolate` is in force on the host, when no release_isolation
+        is queued, sent or done after it (seq order = execution order)."""
+        current: Optional[tuple[int, bool, Alert]] = None
+        for alert in self.store.list_alerts(host_id=host_id):
+            for r in self.store.list_action_rows(alert.alert_id):
+                if r["type"] == ActionType.isolate.value and r["status"] == "done":
+                    cand = (r["seq"], True, alert)
+                elif (r["type"] == ActionType.release_isolation.value
+                      and r["status"] in ("pending", "delivered", "done")):
+                    cand = (r["seq"], False, alert)
+                else:
+                    continue
+                if current is None or cand[0] > current[0]:
+                    current = cand
+        return current[2] if current is not None and current[1] else None
+
+    def _stopped_since(self, alert: Alert) -> Optional[float]:
+        """When the alert's process was stopped (agent clock), or None if it is not stopped."""
+        rows = self.store.list_action_rows(alert.alert_id)
+        if not policy.target_stopped([policy.ActionState(r["action"], r["status"]) for r in rows]):
+            return None
+        times = []
+        for r in rows:
+            if r["action"].type in policy.PROCESS_STEPS and r["status"] in ("done", "failed") and r["result"]:
+                times.append(json.loads(r["result"]).get("finished_at"))
+        times = [t for t in times if isinstance(t, (int, float))]
+        return min(times) if times else float("-inf")
+
+    def _new_attacker(self, alert: Alert, target, ws: float) -> bool:
+        """A different process is attacking although the alert's own process was already
+        stopped before this window started: it needs an alert (and a ladder) of its own."""
+        if alert.target is None or target is None or _same_proc(alert.target, target):
+            return False
+        since = self._stopped_since(alert)
+        return since is not None and ws >= since
+
+    def _resumed_before(self, host_id: str, target) -> bool:
+        """This very process was resumed earlier (auto-resume or release) on this host."""
+        return any(r["status"] != "cancelled" and _same_proc(r["action"].target, target)
+                   for r in self.store.find_actions(host_id, ActionType.resume.value))
+
     # ---------- inputs ----------
     def on_host_features(self, hf: HostFeatures) -> None:
         with self.lock:
-            self.store.put_host_features(hf)
+            self.store.put_host_features(hf, received_at=self.now())
             self.evaluate(hf.host_id, hf.window_start)
 
     def on_net_features(self, nf: NetFeatures) -> None:
@@ -104,10 +208,10 @@ class Pipeline:
                 self.evaluate(host_id, w)
 
     def on_timeline(self, ev: TimelineEvent) -> None:
-        """Agent events (canary_hit, burst) come without an alert_id: attach them to the
-        host's active alert when there is one, so the alert timeline shows them."""
+        """Agent events (canary_hit, burst, fast-path action_done) come without an alert_id:
+        attach them to the host's active alert when there is one, so the alert timeline shows them."""
         with self.lock:
-            if ev.alert_id is None and ev.kind.value in SUSPICIOUS_KINDS:
+            if ev.alert_id is None and ev.kind.value in ATTACH_KINDS:
                 row = self.store.active_alert_row(ev.host_id, ev.ts - (self.active_windows + 1) * W)
                 if row is not None and ev.ts >= row["first_window"] - W:
                     ev = ev.model_copy(update={"alert_id": row["alert"].alert_id})
@@ -174,10 +278,16 @@ class Pipeline:
             return
 
         target = hf.top_procs[0] if hf.top_procs else None
+        if row is not None and self._new_attacker(row["alert"], target, ws):
+            row = None                          # another process attacks after the first was stopped
         if row is None:
+            if target is not None and self._resumed_before(host_id, target):
+                # it was resumed (calm windows while suspended prove nothing) and attacks again
+                level = max_level(level, Level.HIGH)
+                reasons = reasons + [f"{target.name} pid {target.pid} attacked again after being resumed"]
             alert = Alert(alert_id=f"a-{uuid4().hex[:8]}", host_id=host_id, window_start=ws,
                           risk=risk, level=level, host_rule_score=host_score,
-                          net_rule_score=net_score, ml_score=ml, reasons=reasons,
+                          net_rule_score=net_score, ml_score=ml, reasons=merge_reasons([], reasons),
                           target=target, status=AlertStatus.open)
             self.store.save_alert(alert, ws, ws, 0, self.now())
             self._event(TimelineKind.alert_raised, host_id, alert.alert_id,
@@ -190,7 +300,7 @@ class Pipeline:
                 "host_rule_score": max(old.host_rule_score, host_score),
                 "net_rule_score": max(old.net_rule_score, net_score),
                 "ml_score": max(old.ml_score, ml),
-                "reasons": old.reasons + [r for r in reasons if r not in old.reasons],
+                "reasons": merge_reasons(old.reasons, reasons),
                 "target": old.target or target,
             })
             seen = max(row["seen_window"], ws)
@@ -202,7 +312,7 @@ class Pipeline:
                             {"risk": alert.risk, "level": new_level.value})
         # rule_fired / canary_hit / ml_anomaly of this window (and agent events just before it)
         # were written before the alert existed: link them so the alert timeline is complete.
-        self.store.attach_timeline(host_id, alert.alert_id, since=ws - W, kinds=SUSPICIOUS_KINDS)
+        self.store.attach_timeline(host_id, alert.alert_id, since=ws - W, kinds=ATTACH_KINDS)
         self._advance(alert)
 
     # ---------- agent side ----------
@@ -233,6 +343,11 @@ class Pipeline:
                     self.store.set_alert_status(alert.alert_id, AlertStatus.contained.value)
                     alert = self.store.get_alert(alert.alert_id)
                 self._advance(alert)
+            elif (alert is not None and alert.status in INACTIVE_UNDO
+                  and result.ok and action.type in CONTAINING):
+                # this step was already on its way when the analyst said false positive or
+                # released the host: undo it now, or it would stay in force
+                self._queue(self._undo_actions(alert))
             return True
 
     # ---------- analyst side ----------
@@ -241,33 +356,53 @@ class Pipeline:
             alert = self.store.get_alert(alert_id)
             if alert is None:
                 return None
+            key = policy.target_key(alert.target)
             if verdict == "confirmed":
+                was_active = alert.status in ACTIVE_STATUSES
                 self.store.set_alert_status(alert_id, AlertStatus.confirmed.value)
+                if not was_active:
+                    # the analyst changed their mind after a release or a false positive:
+                    # drop the releases not sent yet and stop allowlisting the target
+                    self.store.cancel_pending(alert_id, only_types=RELEASE_TYPES)
+                    if key:
+                        self.store.disallow(key)
             else:
                 self.store.set_alert_status(alert_id, AlertStatus.false_positive.value)
                 self.store.cancel_pending(alert_id, RELEASE_TYPES)
-                self._queue(policy.release_actions(alert, self._states(alert_id), self.now()))
-                key = policy.target_key(alert.target)
+                self._queue(self._undo_actions(alert))
                 if key:
                     self.store.allow(key, self.now())
             self._event(TimelineKind.verdict, alert.host_id, alert_id,
                         f"analyst verdict: {verdict}", {"verdict": verdict})
+            if verdict == "confirmed":
+                self._advance(self.store.get_alert(alert_id))   # puts released steps back
             return self.store.get_alert(alert_id)
 
     def release_host(self, host_id: str) -> int:
-        """Undo containment for a host: resume, release quarantine and isolation."""
+        """Undo containment for a host: resume, release quarantine and isolation. Isolation is
+        always released when it is in force, even if the alert that asked for it is closed."""
         with self.lock:
-            queued = 0
-            for alert in self.store.list_alerts(host_id=host_id):
-                if alert.status not in (AlertStatus.open, AlertStatus.contained, AlertStatus.confirmed):
-                    continue
+            active = [a for a in self.store.list_alerts(host_id=host_id) if a.status in ACTIVE_STATUSES]
+            for alert in active:
                 self.store.cancel_pending(alert.alert_id, RELEASE_TYPES)
+                self.store.set_alert_status(alert.alert_id, AlertStatus.released.value)
+            queued, isolation_released = 0, False
+            for alert in active:
                 acts = policy.release_actions(alert, self._states(alert.alert_id), self.now())
+                if isolation_released:                      # one release_isolation per host is enough
+                    acts = [a for a in acts if a.type != ActionType.release_isolation]
+                isolation_released = isolation_released or any(
+                    a.type == ActionType.release_isolation for a in acts)
                 self._queue(acts)
                 queued += len(acts)
-                self.store.set_alert_status(alert.alert_id, AlertStatus.released.value)
                 self._event(TimelineKind.released, host_id, alert.alert_id,
                             "host released by the analyst", {})
+            owner = None if isolation_released else self._isolating_alert(host_id)
+            if owner is not None:
+                self._queue([policy.new_action(ActionType.release_isolation, owner, self.now())])
+                queued += 1
+                self._event(TimelineKind.released, host_id, owner.alert_id,
+                            "isolation released by the analyst", {})
             return queued
 
     # ---------- read side for the dashboard ----------
@@ -299,6 +434,7 @@ class Pipeline:
         out = []
         for h in self.store.list_hosts():
             out.append({"host_id": h["host_id"], "last_seen": h["last_seen"],
+                        "last_received": h.get("last_received"),
                         "state": self.host_state(h["host_id"]),
                         "open_alerts": len([a for a in self.store.list_alerts(host_id=h["host_id"])
                                             if a.status in ACTIVE_STATUSES])})

@@ -1,6 +1,6 @@
 """Owner: C. SQLite storage for the engine.
 
-Tables: host_features, net_features, scores, alerts, actions, timeline, allowlist.
+Tables: host_features, net_features, scores, alerts, actions, timeline, allowlist, host_seen.
 One connection guarded by a lock (FastAPI runs sync routes in a thread pool).
 The connection opens lazily, so importing this module never creates a file.
 Use db_path=":memory:" in tests.
@@ -38,9 +38,12 @@ CREATE TABLE IF NOT EXISTS timeline(
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, host_id TEXT, alert_id TEXT,
     kind TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS allowlist(key TEXT PRIMARY KEY, added_at REAL);
+CREATE TABLE IF NOT EXISTS host_seen(
+    host_id TEXT PRIMARY KEY, last_window REAL, last_received REAL);
 """
 
-# action status: pending (queued) -> delivered (sent to the agent) -> done (ok) | failed (not ok)
+# action status: pending (queued) -> delivered (sent to the agent) -> done (ok) | failed (not ok);
+# cancelled = removed before it was ever sent.
 
 
 class Store:
@@ -77,9 +80,15 @@ class Store:
             return self.conn.execute(sql, args).fetchall()
 
     # ---------- features ----------
-    def put_host_features(self, hf: HostFeatures) -> None:
+    def put_host_features(self, hf: HostFeatures, received_at: Optional[float] = None) -> None:
         self._exec("INSERT OR REPLACE INTO host_features VALUES (?,?,?)",
                    (hf.host_id, hf.window_start, hf.model_dump_json()))
+        if received_at is not None:
+            # engine-clock time of the last window: liveness that does not depend on the agent's clock
+            self._exec("""INSERT INTO host_seen VALUES (?,?,?) ON CONFLICT(host_id) DO UPDATE SET
+                            last_window=MAX(last_window, excluded.last_window),
+                            last_received=excluded.last_received""",
+                       (hf.host_id, hf.window_start, received_at))
 
     def get_host_features(self, host_id: str, window_start: float) -> Optional[HostFeatures]:
         rows = self._all("SELECT data FROM host_features WHERE host_id=? AND window_start=?",
@@ -114,7 +123,11 @@ class Store:
         return [dict(r) for r in reversed(rows)]
 
     def list_hosts(self) -> list[dict]:
-        rows = self._all("SELECT host_id, MAX(window_start) AS last_seen FROM host_features GROUP BY host_id")
+        """last_seen = newest window start (agent clock); last_received = when the engine got
+        the last window (engine clock, None for data stored before host_seen existed)."""
+        rows = self._all("""SELECT f.host_id, MAX(f.window_start) AS last_seen, s.last_received
+                            FROM host_features f LEFT JOIN host_seen s ON s.host_id = f.host_id
+                            GROUP BY f.host_id""")
         return [dict(r) for r in rows]
 
     # ---------- alerts ----------
@@ -205,13 +218,27 @@ class Store:
             self.conn.commit()
         return [Action.model_validate_json(r["data"]) for r in rows]
 
-    def cancel_pending(self, alert_id: str, keep_types: tuple = ()) -> int:
-        """Cancel actions of an alert that were queued but not yet sent to the agent."""
-        marks = ",".join("?" for _ in keep_types)
-        sql = "UPDATE actions SET status='cancelled' WHERE alert_id=? AND status='pending'"
+    def cancel_pending(self, alert_id: str, keep_types: tuple = (), only_types: tuple = ()) -> int:
+        """Cancel actions of an alert that were queued but not yet sent to the agent
+        (all of them except keep_types, or only those of only_types)."""
+        sql, args = "UPDATE actions SET status='cancelled' WHERE alert_id=? AND status='pending'", [alert_id]
         if keep_types:
-            sql += f" AND type NOT IN ({marks})"
-        return self._exec(sql, (alert_id, *keep_types)).rowcount
+            sql += f" AND type NOT IN ({','.join('?' for _ in keep_types)})"
+            args += list(keep_types)
+        if only_types:
+            sql += f" AND type IN ({','.join('?' for _ in only_types)})"
+            args += list(only_types)
+        return self._exec(sql, tuple(args)).rowcount
+
+    def find_actions(self, host_id: str, type_: str) -> list[dict]:
+        """Every action of one type for a host (all alerts), oldest first."""
+        rows = self._all("SELECT * FROM actions WHERE host_id=? AND type=? ORDER BY seq", (host_id, type_))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["action"] = Action.model_validate_json(d.pop("data"))
+            out.append(d)
+        return out
 
     def set_action_result(self, result: ActionResult) -> bool:
         cur = self._exec("UPDATE actions SET status=?, ok=?, result=? WHERE action_id=? AND status='delivered'",
@@ -249,3 +276,9 @@ class Store:
 
     def is_allowed(self, key: str) -> bool:
         return bool(self._all("SELECT 1 FROM allowlist WHERE key=?", (key,)))
+
+    def list_allowlist(self) -> list[dict]:
+        return [dict(r) for r in self._all("SELECT key, added_at FROM allowlist ORDER BY added_at DESC")]
+
+    def disallow(self, key: str) -> bool:
+        return self._exec("DELETE FROM allowlist WHERE key=?", (key,)).rowcount > 0
