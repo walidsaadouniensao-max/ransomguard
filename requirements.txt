@@ -12,4 +12,5 @@ pandas
 scikit-learn~=1.9.1
 joblib
 cryptography
-streamlit
+# dashboard: the page switch and the theme fonts need 1.66 (tested on 1.66 and 1.68)
+streamlit>=1.66

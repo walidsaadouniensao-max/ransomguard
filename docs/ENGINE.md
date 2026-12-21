@@ -81,15 +81,38 @@ start-up and `GET /v1/status` reports `ml: stub | off | error | on`; the dashboa
   mark its own alert as a false positive or release containment.
 - An empty token is refused at start-up; the default `change-me` is accepted with a warning.
 
+## Dashboard
+
+`make dashboard` (or `python -m streamlit run dashboard/app.py` from the repository root,
+Streamlit 1.66 or newer). Four pages, tabs in the top bar, each refreshed every 2 s. The top
+bar also says whether the engine answers and whether the ML model is loaded.
+
+- **Overview**: a banner for the newest open alert (level and status, the process, time to
+  detect and to contain, the four response steps suspend, kill, quarantine, isolate and where
+  each stands, buttons to review or confirm it). With no open alert the banner says "All hosts
+  clear", or "No signal from ..." when an agent missed 3 windows. Below: what tripped (each
+  rule's value against its limit), the hosts (Clear, Alert open, Contained, Isolated, No signal,
+  Never reported) and the open alerts, the risk of each host over time.
+- **Alerts**: every alert; for one alert the same banner, what tripped, the analyst buttons
+  (confirm, false positive, release) and the allowlist.
+- **Timeline**: one alert's attack timeline (signs, alert, response steps, analyst) with the
+  time to detect and to contain.
+- **Evidence**: the response steps of an alert and the evidence files under `quarantine/`.
+
+Colours: red = alarm (High or Critical, canary, a step failed, no signal), amber = Medium or a
+rule tripped or a step on its way, green = agent reporting, blue = containment in place. The
+look lives in `dashboard/ui.py`, the theme in `.streamlit/config.toml`, the font (IBM Plex
+Sans, SIL Open Font License) in `dashboard/static/fonts`.
+
 ## Extra routes (additive; add them to `docs/CONTRACTS.md` in the same PR)
 
 | Route | Used by |
 |---|---|
 | `GET /v1/hosts` | Overview: state OK / alert (open, nothing done yet) / contained / isolated, `last_seen` (newest window, agent clock), `last_received` (engine clock) |
-| `GET /v1/scores?host_id=&limit=` | Overview: risk over time |
+| `GET /v1/scores?host_id=&limit=` | Overview: risk per host |
 | `GET /v1/alerts/{id}/actions` | Evidence page: each action, status, result, evidence path |
 | `GET /v1/alerts?status=&host_id=` | filters (extra query parameters) |
-| `GET /v1/status` | sidebar: engine time, ML state, whether the analyst token is separate |
+| `GET /v1/status` | top bar and footer: ML state, whether the analyst token is separate |
 | `GET /v1/allowlist`, `DELETE /v1/allowlist?key=` | Alerts page: allowlisted targets, remove one |
 
 ## What A and B should know

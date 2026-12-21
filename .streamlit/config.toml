@@ -1,12 +1,40 @@
-# Dashboard theme, read by `python -m streamlit run dashboard/app.py` from the repository root.
+# Dashboard theme and server, read by `python -m streamlit run dashboard/app.py` from the repository root.
+# A dark look (colours explained in dashboard/ui.py). The font, IBM Plex Sans, is served from
+# dashboard/static/fonts under the SIL Open Font License (licence file next to it).
 [theme]
 base = "dark"
-primaryColor = "#38bdf8"
-backgroundColor = "#0b1220"
-secondaryBackgroundColor = "#111a2e"
-textColor = "#e2e8f0"
+primaryColor = "#8B9CFF"
+backgroundColor = "#121418"
+secondaryBackgroundColor = "#1A1D23"
+textColor = "#E7E9EE"
+linkColor = "#A5B1FF"
+borderColor = "#2C303A"
+dataframeBorderColor = "#2C303A"
+dataframeHeaderBackgroundColor = "#20242B"
+showWidgetBorder = true
+font = "IBM Plex Sans, sans-serif"
+headingFont = "IBM Plex Sans, sans-serif"
+baseFontSize = 15
+baseRadius = "8px"
+buttonRadius = "8px"
+paddingTop = "0"
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/fonts/IBMPlexSans-VF.woff2"
+weight = "100 700"
 
 [server]
 # Only this PC can open the dashboard: it has no login and its buttons release containment.
 # To reach it from another machine on purpose: --server.address 0.0.0.0 (trusted network only).
 address = "127.0.0.1"
+# Serves dashboard/static (the fonts above).
+enableStaticServing = true
+
+[client]
+# Hide the developer items (Deploy, Rerun) from the toolbar.
+toolbarMode = "viewer"
+
+[browser]
+# No usage statistics sent to Streamlit from the analyst PC.
+gatherUsageStats = false
