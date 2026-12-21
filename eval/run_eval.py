@@ -234,7 +234,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     r = sub.add_parser("run")
     r.add_argument("--scenarios", default=str(DEFAULT_SCENARIOS))
     r.add_argument("--engine-url")
-    r.add_argument("--token")
+    r.add_argument("--token", help="analyst token (default: RG_ANALYST_TOKEN, else RG_TOKEN)")
     r.add_argument("--host-id")
     r.add_argument("--attack-root", default="/home/victim/testlab")
     r.add_argument("--benign-root", default="/home/victim/benignlab")
@@ -249,7 +249,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     q.add_argument("results")
     a = p.parse_args(argv)
 
-    from common.config import load_config
+    from common.config import analyst_token, load_config
     cfg = load_config()
     if a.cmd == "report":
         runs = json.loads(Path(a.results).read_text())["runs"]
@@ -258,7 +258,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     spec = yaml.safe_load(Path(a.scenarios).read_text())
-    api = Api(a.engine_url or cfg["engine"]["url"], a.token or cfg["engine"]["token"])
+    api = Api(a.engine_url or cfg["engine"]["url"], a.token or analyst_token(cfg))  # reads + release
     host_id = a.host_id or cfg["agent"]["host_id"]
     off = clock_offset(api)
     if off is None:
