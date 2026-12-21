@@ -41,3 +41,59 @@ def relative_times(events: list[dict]) -> list[dict]:
         return []
     t0 = events[0]["ts"]
     return [{**e, "t": round(e["ts"] - t0, 2)} for e in events]
+
+
+# ---------- host status for the overview page ----------
+# The engine's host "state" (OK / alert / contained / isolated) only looks at alerts and
+# actions. It says nothing about whether the agent is still running: a host that sent one
+# window an hour ago and then stopped stays "OK" forever. The agent posts one window every
+# `windows.seconds` (also when idle), so `last_seen` tells us if it is alive.
+STALE_WINDOWS = 3  # missed windows before the agent counts as offline
+
+
+def agent_status(last_seen: Optional[float], now: float, window_seconds: float = 10.0) -> tuple[str, Optional[float]]:
+    """('online' | 'offline' | 'never', seconds since the last window).
+
+    last_seen is the start of the newest window, so a live agent is normally
+    window_seconds + a few seconds behind. Clock skew can make it negative: counted as 0."""
+    if last_seen is None:
+        return "never", None
+    age = max(0.0, now - last_seen)
+    return ("online" if age <= window_seconds * (STALE_WINDOWS + 1) else "offline"), age
+
+
+def host_rows(hosts: list[dict], configured: dict, now: float, window_seconds: float = 10.0) -> list[dict]:
+    """Merge the engine's hosts with the hosts in config (C4), add agent liveness and
+    the status to display. A host that is not reporting never shows as OK."""
+    by_id = {h["host_id"]: dict(h) for h in hosts}
+    for host_id in configured or {}:
+        by_id.setdefault(host_id, {"host_id": host_id, "last_seen": None, "state": None, "open_alerts": 0})
+    out = []
+    for host_id in sorted(by_id):
+        h = by_id[host_id]
+        agent, age = agent_status(h.get("last_seen"), now, window_seconds)
+        state = h.get("state")
+        if state in ("isolated", "contained", "alert"):
+            status = state.upper()           # keep containment visible even if the agent is gone
+        elif agent == "online":
+            status = "OK"
+        elif agent == "never":
+            status = "NO DATA"
+        else:
+            status = "AGENT OFFLINE"
+        ips = ((configured or {}).get(host_id) or {}).get("ips") or []
+        out.append({**h, "agent": agent, "age": age, "status": status, "ips": ips,
+                    "open_alerts": h.get("open_alerts") or 0})
+    return out
+
+
+def format_age(age: Optional[float]) -> str:
+    if age is None:
+        return "never"
+    if age < 90:
+        return f"{age:.0f} s ago"
+    if age < 5400:
+        return f"{age / 60:.0f} min ago"
+    if age < 172800:
+        return f"{age / 3600:.0f} h ago"
+    return f"{age / 86400:.0f} days ago"

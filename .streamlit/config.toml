@@ -1,0 +1,7 @@
+# Dashboard theme, read by `python -m streamlit run dashboard/app.py` from the repository root.
+[theme]
+base = "dark"
+primaryColor = "#38bdf8"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#111a2e"
+textColor = "#e2e8f0"

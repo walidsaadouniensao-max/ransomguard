@@ -17,6 +17,7 @@ ALERT = {"alert_id": "a-1", "host_id": "victim", "window_start": 100.0, "risk": 
 
 class FakeApi:
     calls = []
+    url = "http://engine.test:8000"
 
     def hosts(self):
         return [{"host_id": "victim", "last_seen": 100.0, "state": "contained", "open_alerts": 1}]
@@ -120,4 +121,53 @@ def test_evidence_page_does_not_open_paths_outside_quarantine(tmp_path, monkeypa
     at.sidebar.radio[0].set_value("Evidence").run()
     rendered = " ".join(item.value for item in at.get("text"))
     assert "unrelated-private-marker" not in rendered
+    assert not at.exception
+
+
+def test_overview_flags_a_stopped_agent(monkeypatch):
+    """The engine says OK, but the last window is from t=100: the agent is not running."""
+    class StoppedApi(FakeApi):
+        def hosts(self):
+            return [{"host_id": "victim", "last_seen": 100.0, "state": "OK", "open_alerts": 0}]
+
+    import dashboard.client as client
+    monkeypatch.setattr(client, "Api", StoppedApi)
+    at = AppTest.from_file(APP, default_timeout=20).run()
+    rendered = " ".join(m.value for m in at.markdown)
+    assert "AGENT OFFLINE" in rendered and "agent offline" in rendered
+    assert ">OK<" not in rendered
+    assert not at.exception
+
+
+def test_overview_shows_ok_only_for_a_live_agent(monkeypatch):
+    import time
+
+    class LiveApi(FakeApi):
+        def hosts(self):
+            return [{"host_id": "victim", "last_seen": time.time() - 12, "state": "OK", "open_alerts": 0}]
+
+        def alerts(self, status=None):
+            return []
+
+    import dashboard.client as client
+    monkeypatch.setattr(client, "Api", LiveApi)
+    at = AppTest.from_file(APP, default_timeout=20).run()
+    rendered = " ".join(m.value for m in at.markdown)
+    assert ">OK<" in rendered and "agent online" in rendered
+    assert not at.exception
+
+
+def test_engine_down_shows_a_clear_message(monkeypatch):
+    import requests
+
+    class DownApi(FakeApi):
+        url = "http://192.168.56.1:8000"
+
+        def hosts(self):
+            raise requests.ConnectionError("refused")
+
+    import dashboard.client as client
+    monkeypatch.setattr(client, "Api", DownApi)
+    at = AppTest.from_file(APP, default_timeout=20).run()
+    assert any("not reachable at http://192.168.56.1:8000" in w.value for w in at.warning)
     assert not at.exception

@@ -40,3 +40,51 @@ def test_relative_times():
     out = relative_times([ev(110, "b"), ev(100, "a")])
     assert [e["t"] for e in out] == [0.0, 10.0] and out[0]["kind"] == "a"
     assert relative_times([]) == []
+
+
+# ---------- host status ----------
+from dashboard.metrics import agent_status, format_age, host_rows  # noqa: E402
+
+
+def test_agent_is_online_while_windows_arrive():
+    assert agent_status(1000.0, 1012.0, 10) == ("online", 12.0)
+    assert agent_status(1000.0, 1040.0, 10)[0] == "online"
+
+
+def test_agent_is_offline_after_missed_windows():
+    assert agent_status(1000.0, 1041.0, 10)[0] == "offline"
+    assert agent_status(None, 1000.0) == ("never", None)
+
+
+def test_clock_skew_counts_as_fresh():
+    assert agent_status(1005.0, 1000.0) == ("online", 0.0)
+
+
+def test_stopped_agent_is_not_shown_as_ok():
+    hosts = [{"host_id": "victim", "last_seen": 100.0, "state": "OK", "open_alerts": 0}]
+    [row] = host_rows(hosts, {}, now=10_000.0)
+    assert row["agent"] == "offline" and row["status"] == "AGENT OFFLINE"
+
+
+def test_running_agent_is_ok():
+    hosts = [{"host_id": "victim", "last_seen": 9_990.0, "state": "OK", "open_alerts": 0}]
+    assert host_rows(hosts, {}, now=10_000.0)[0]["status"] == "OK"
+
+
+def test_containment_stays_visible_when_agent_is_offline():
+    hosts = [{"host_id": "victim", "last_seen": 100.0, "state": "isolated", "open_alerts": 1}]
+    row = host_rows(hosts, {}, now=10_000.0)[0]
+    assert row["status"] == "ISOLATED" and row["agent"] == "offline"
+
+
+def test_configured_host_that_never_reported():
+    rows = host_rows([], {"victim-ubuntu": {"ips": ["192.168.56.101"]}}, now=1.0)
+    assert rows == [{"host_id": "victim-ubuntu", "last_seen": None, "state": None, "open_alerts": 0,
+                     "agent": "never", "age": None, "status": "NO DATA", "ips": ["192.168.56.101"]}]
+
+
+def test_format_age():
+    assert format_age(None) == "never"
+    assert format_age(12) == "12 s ago"
+    assert format_age(600) == "10 min ago"
+    assert format_age(7200) == "2 h ago"
