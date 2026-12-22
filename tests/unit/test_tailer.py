@@ -48,3 +48,10 @@ def test_follows_truncation(tmp_path):
     assert len(t.read_new()) == 3
     f.write_text(line(9))
     assert [e["ts"] for e in t.read_new()] == [9.0]
+
+
+def test_file_created_while_running_is_read_from_its_first_line(tmp_path):
+    t = LogTailer(str(tmp_path))
+    assert t.read_new() == []
+    (tmp_path / "smb_files.log").write_text('{"ts": 1, "action": "SMB::FILE_WRITE"}\n')
+    assert [e["ts"] for e in t.read_new()] == [1.0]

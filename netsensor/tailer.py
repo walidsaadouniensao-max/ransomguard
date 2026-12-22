@@ -23,6 +23,7 @@ class _Follow:
         try:
             st = self.path.stat()
         except FileNotFoundError:
+            self.from_start = True                   # created while we run: every line is new
             return []
         if self.inode is None:                       # first time we see the file
             self.inode = st.st_ino

@@ -30,6 +30,33 @@ def monitored_ips(cfg: dict) -> list[str]:
     return [ip for h in cfg.get("hosts", {}).values() for ip in h.get("ips", [])]
 
 
+def smb_client_mapper(cfg: dict):
+    """Return a function that prepares each event before it is counted.
+
+    netsensor.smb_clients_are (a host_id): every SMB client is that host, whatever address Zeek
+    sees. For a share used by one victim only (deploy/lab, where Docker may rewrite addresses).
+    Without it, an SMB client missing from `hosts:` is reported once: its traffic is not counted.
+    """
+    known = set(monitored_ips(cfg))
+    host_id = cfg.get("netsensor", {}).get("smb_clients_are")
+    target = cfg["hosts"][host_id]["ips"][0] if host_id else None
+    warned: set = set()
+
+    def prepare(ev: dict) -> dict:
+        ip = ev.get("id.orig_h")
+        if ev.get("_log") != "smb_files" or ip in known:
+            return ev
+        if target:
+            return {**ev, "id.orig_h": target}
+        if ip not in warned:
+            warned.add(ip)
+            log.warning("SMB traffic from %s is ignored: add this address to hosts: in config.yaml "
+                        "(sensor and engine)", ip)
+        return ev
+
+    return prepare
+
+
 def post(cfg: dict, nf: NetFeatures) -> bool:
     try:
         r = requests.post(f"{cfg['engine']['url']}/v1/net-features", data=nf.model_dump_json(),
@@ -46,6 +73,7 @@ def run(cfg: dict, tailer: LogTailer = None, loops: int = 0) -> None:
     grace = float(ncfg.get("grace_seconds", 5))
     tailer = tailer or LogTailer(ncfg.get("zeek_log_dir", "netsensor/logs"))
     ips = monitored_ips(cfg)
+    prepare = smb_client_mapper(cfg)
     seen_dst: dict[str, set] = defaultdict(set)
     buffer: dict[float, list[dict]] = defaultdict(list)
     retry: deque = deque(maxlen=MAX_RETRY_QUEUE)
@@ -53,7 +81,7 @@ def run(cfg: dict, tailer: LogTailer = None, loops: int = 0) -> None:
     n = 0
     while True:
         now = now_utc()
-        for ev in tailer.read_new():
+        for ev in map(prepare, tailer.read_new()):
             ws = window_start(ev["ts"])
             if ws <= last_sent:
                 log.warning("late Zeek event dropped (window %s already submitted); increase grace_seconds if recurring", ws)

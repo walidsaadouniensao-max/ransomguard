@@ -1,0 +1,77 @@
+# The whole server side of the lab on one PC: Samba share, Zeek, network sensor, engine, dashboard.
+# The agent stays in the victim VM: it must see that machine's processes to stop them.
+#
+#   cd deploy/lab
+#   copy .env.example .env      (Linux: cp)   then edit .env
+#   docker compose up -d --build
+#
+# Guide and checks: deploy/lab/README.md. If Samba and Zeek run on another machine, use
+# netsensor/docker-compose.yml there instead.
+name: ransomguard
+
+x-app: &app
+  build:
+    context: ../..
+    dockerfile: deploy/lab/Dockerfile
+  image: ransomguard-app
+  restart: unless-stopped
+  volumes: &app-volumes
+    - ../..:/app:ro                 # the repo: after a git pull, `docker compose restart` is enough
+  environment: &app-env
+    RG_TOKEN: ${RG_TOKEN:?set RG_TOKEN in deploy/lab/.env}
+
+services:
+  engine:
+    <<: *app
+    command: python -m uvicorn engine.api:app --host 0.0.0.0 --port 8000
+    environment:
+      <<: *app-env
+      RG_ANALYST_TOKEN: ${RG_ANALYST_TOKEN:-}
+    ports: ["${LAB_IP:?set LAB_IP in deploy/lab/.env}:8000:8000"]
+    volumes:
+      - ../..:/app:ro
+      - engine-data:/data
+
+  dashboard:
+    <<: *app
+    command: python -m streamlit run dashboard/app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
+    environment:
+      <<: *app-env
+      RG_ANALYST_TOKEN: ${RG_ANALYST_TOKEN:-}
+    ports: ["127.0.0.1:8501:8501"]  # no login on the dashboard: this PC only
+    depends_on: [engine]
+
+  samba:
+    build: ./samba
+    image: ransomguard-samba
+    restart: unless-stopped
+    environment:
+      SMB_PASSWORD: ${SMB_PASSWORD:?set SMB_PASSWORD in deploy/lab/.env}
+    # Windows uses port 445 itself, so the VM mounts the share with port=4450.
+    ports: ["${LAB_IP:?set LAB_IP in deploy/lab/.env}:${SMB_PORT:-4450}:445"]
+    volumes: ["share:/srv/share"]
+
+  zeek:
+    image: zeek/zeek:9.0.2
+    restart: unless-stopped
+    network_mode: service:samba     # same network card as Samba, so it sees every SMB packet
+    cap_add: [NET_RAW, NET_ADMIN]
+    working_dir: /logs
+    command: zeek -i eth0 /scripts/local.zeek
+    volumes:
+      - ../../netsensor/zeek/local.zeek:/scripts/local.zeek:ro
+      - zeek-logs:/logs
+    depends_on: [samba]
+
+  sensor:
+    <<: *app
+    command: python -m netsensor.main
+    volumes:
+      - ../..:/app:ro
+      - zeek-logs:/zeek-logs:ro
+    depends_on: [engine, zeek]
+
+volumes:
+  engine-data:
+  share:
+  zeek-logs:
