@@ -11,14 +11,14 @@
     "high_entropy_writes"
   ],
   "transform": "log1p+standard",
-  "thr_low": 0.4887980562923426,
-  "thr_high": 0.8103972591295473,
-  "trained_on": "1 baseline file(s), 2159 windows, normal activity only",
+  "thr_low": 0.4964247350313828,
+  "thr_high": 0.7661325501094887,
+  "trained_on": "1 baseline file(s), 2146 windows, normal activity only",
   "sklearn_version": "1.9.1",
   "synthetic": false,
-  "trained_at": "2026-12-22T00:45:50Z",
-  "n_train": 1727,
-  "n_holdout": 432,
+  "trained_at": "2026-12-22T01:49:57Z",
+  "n_train": 1717,
+  "n_holdout": 429,
   "random_state": 42,
   "n_estimators": 200,
   "percentiles": [
@@ -29,7 +29,7 @@
   "joblib_version": "1.6.0",
   "python": "3.14.10",
   "source_files": {
-    "vm-benign-20261220T223702Z.jsonl": "06eb2d0c40c03dad"
+    "vm-benign-20261220T223702Z-noclean.jsonl": "4183606c8f6a9bba"
   },
   "watch_dirs": [
     [
@@ -39,7 +39,6 @@
     ]
   ],
   "warnings": [
-    "hold-out has 432 windows: thr_high (99.9th percentile) is close to the maximum",
-    "some windows with canary hits / ransom notes were dropped from the baseline"
+    "hold-out has 429 windows: thr_high (99.9th percentile) is close to the maximum"
   ]
 }
