@@ -176,7 +176,7 @@ Levels: **MEDIUM ≥ 0.4**, **HIGH ≥ 0.7**, **CRITICAL** = HIGH plus network e
 
 | Level | Automatic actions |
 |---|---|
-| MEDIUM | `suspend` the target process and re-evaluate the next 2 windows. If the risk drops, `resume` it automatically. If it rises, escalate |
+| MEDIUM | `suspend` the target process and re-evaluate the next 2 windows. If the risk drops, `resume` it automatically, unless a ransom note was seen (then the analyst decides). If it rises, escalate |
 | HIGH | `suspend` → collect evidence → `kill` → `quarantine` |
 | CRITICAL | HIGH + `isolate` the host (all traffic blocked except to the engine) |
 | Canary hit (agent fast path) | The agent suspends the top writer **locally, without waiting for the engine**, then reports. The engine continues with HIGH or CRITICAL |

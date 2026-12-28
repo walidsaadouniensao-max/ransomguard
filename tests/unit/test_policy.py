@@ -83,6 +83,14 @@ def test_resume_after_calm_windows():
     assert policy.maybe_resume(a, states + [st(a, T.kill, "done")], calm_windows=5) is None
 
 
+def test_no_auto_resume_after_a_ransom_note():
+    # a suspended process is always calm: calm proves nothing when it left a ransom note
+    a = alert(Level.MEDIUM).model_copy(update={"reasons": ["ransom_note_seen>=1 (got 1)"]})
+    states = [st(a, T.suspend, "done")]
+    assert policy.maybe_resume(a, states, calm_windows=5) is None
+    assert types(policy.release_actions(a, states)) == [T.resume]          # the analyst still can
+
+
 def test_release_actions_undo_what_was_done():
     a = alert(Level.CRITICAL)
     states = [st(a, T.suspend, "done"), st(a, T.kill, "done"), st(a, T.quarantine, "done"),

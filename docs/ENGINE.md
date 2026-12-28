@@ -42,7 +42,7 @@ netsensor:
 
 | Level | Ladder |
 |---|---|
-| MEDIUM | suspend (auto `resume` after 2 calm windows; attacks again after that = HIGH) |
+| MEDIUM | suspend (auto `resume` after 2 calm windows, but never after a ransom note: the analyst decides; attacks again after a resume = HIGH) |
 | HIGH | suspend, kill, quarantine |
 | CRITICAL | suspend, kill, quarantine, isolate |
 

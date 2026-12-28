@@ -3,7 +3,7 @@
 The response is a LADDER per level. Steps are queued one at a time: the next step
 is queued only when the previous one has a result.
 
-  MEDIUM   : suspend            (auto-resume after 2 calm windows)
+  MEDIUM   : suspend            (auto-resume after 2 calm windows, unless a ransom note was seen)
   HIGH     : suspend -> kill -> quarantine
   CRITICAL : suspend -> kill -> quarantine -> isolate
 
@@ -110,8 +110,12 @@ def decide(alert: Alert, states: list[ActionState], allowlisted: bool = False,
 
 def maybe_resume(alert: Alert, states: list[ActionState], calm_windows: int,
                  calm_needed: int = 2, now: Optional[float] = None) -> Optional[Action]:
-    """MEDIUM only: after calm windows, resume a suspended process that was never killed."""
+    """MEDIUM only: after calm windows, resume a suspended process that was never killed.
+    Not after a ransom note: a suspended process is always calm, so an attack would simply go on.
+    It stays suspended until the analyst decides (false positive and release both resume it)."""
     if alert.level != Level.MEDIUM or alert.target is None or calm_windows < calm_needed:
+        return None
+    if any(r.startswith("ransom_note_seen") for r in alert.reasons):
         return None
     eff = effective(states)                       # a queued resume already removed the suspend
     suspend = eff.get(ActionType.suspend)
