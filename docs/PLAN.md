@@ -61,7 +61,7 @@ A PNG/SVG version for the report is attached separately (`ransomguard-architectu
 | Machine | Runs | Notes |
 |---|---|---|
 | **Server** = your host machine (Ubuntu or WSL2 + Docker) | engine + SQLite, dashboard, Samba share, Zeek in Docker (`--network host`, capturing on the VM network interface, e.g. `vboxnet0`) | Zeek runs on the file server, so it sees the SMB traffic directly. No mirror port needed |
-| **Victim** = Ubuntu 24.04 VM (2 GB RAM, host-only network) | agent as a root `systemd` service, simulator, the share mounted at `/mnt/share` (cifs) | Take a **snapshot** before each attack test |
+| **Victim** = Ubuntu 24.04 VM (2 GB RAM, host-only network) | agent as a root `systemd` service, simulator, the share mounted at `/mnt/share` (cifs) | Take a **snapshot** before the first attack test. The evaluation runs inside this VM: do not restore between runs (`eval/eval-lab.sh`) |
 | Victim 2 (optional) = Windows VM | agent as an Administrator service | Only on day 6 if time allows. Without a Windows VM, test Windows features with isolation **disabled** |
 
 ## 3. Repository layout and owners
@@ -82,8 +82,8 @@ ransomguard/
 ├── netsensor/         # C   docker-compose.yml (zeek)  zeek/local.zeek  net_features.py  main.py
 ├── engine/            # C   api.py  rules.py  fusion.py  policy.py  store.py
 ├── dashboard/         # C   app.py
-├── eval/              # A   scenarios.yaml  run_eval.py  report_tables.ipynb
-├── deploy/            # B   ransomguard-agent.service (Linux)  install_windows.ps1
+├── eval/              # A   scenarios.yaml  run_eval.py  metrics.py  eval-lab.sh
+├── deploy/            # B   ransomguard-agent.service (Linux)  install_windows.ps1  lab/ (docker compose)
 └── tests/             # everyone: unit/ + contract/ + e2e/
 ```
 
@@ -129,7 +129,7 @@ ransomguard/
 | `dashboard/app.py` | C | Streamlit: overview, alerts with Confirm / False positive / Release, attack timeline, evidence | 4-5 |
 | `eval/scenarios.yaml` | A | List of benign and attack test runs to execute | 5 |
 | `eval/run_eval.py` | A | Runs scenarios, pulls alerts/actions from the API, computes detection rate, FP/hour, time to detect/contain, files lost | 5 |
-| `eval/report_tables.ipynb` | A | Comparison tables and charts for the report | 6 |
+| `eval/eval-lab.sh` | A | Whole evaluation from the VM, one file per run; `run_eval.py report` prints the comparison tables | 6 |
 | `tests/unit/` | All | Unit tests for each module (each owner tests their own files) | 1-5 |
 | `tests/contract/` | All | Checks producers' output and consumers' input against the schemas and examples | 1-5 |
 | `tests/e2e/` | All | Full scenario: simulator → alert → automatic response → dashboard | 4-5 |
@@ -188,7 +188,7 @@ Levels: **MEDIUM ≥ 0.4**, **HIGH ≥ 0.7**, **CRITICAL** = HIGH plus network e
 - **Evidence before kill** in `quarantine/<alert_id>/`: `process.json` (ProcRef + parent tree, open files, connections), `files_touched.txt`, the SHA-256 of the binary or script, and the moved file with permissions removed (Linux `chmod 000`; Windows `icacls /inheritance:r /deny *S-1-1-0:(RX)`).
 - **Isolation:** Linux uses an nftables table `ransomguard` that drops everything except loopback and the engine IP:port. Windows uses `netsh advfirewall` to block in and out, plus an allow rule for the engine, after saving the previous policy. Isolation is always reversible through `release_isolation`.
 
-**Analyst afterwards (dashboard):** "Confirm" marks the alert as confirmed and keeps everything. "False positive" sends `release_quarantine` and `release_isolation` (and `resume` if the process is still suspended), and adds the binary's hash to the allowlist.
+**Analyst afterwards (dashboard):** "Confirm" marks the alert as confirmed and keeps everything. "False positive" sends `release_quarantine` and `release_isolation` (and `resume` if the process is still suspended), and adds the program (`exe::cmdline`, see `docs/ENGINE.md`) to the allowlist.
 
 ## 6. Tasks per member
 
@@ -209,7 +209,7 @@ Levels: **MEDIUM ≥ 0.4**, **HIGH ≥ 0.7**, **CRITICAL** = HIGH plus network e
 
 **A3. Evaluation (days 5-6)**
 1. `eval/scenarios.yaml`: benign (office, 7-Zip, backup, apt upgrade) × 3 runs, attacks (`fast`, `slow --delay 2`, `smb`, `intermittent`) × 3 runs each.
-2. `run_eval.py`: for each run it restores the snapshot (manual step), starts the scenario and pulls the alerts and actions from the API. It computes: detection rate, false positives per hour of benign activity, **time to detect**, **time to contain** (until kill), **files encrypted before containment**.
+2. `run_eval.py`: for each run it starts the scenario on restored lab files (`eval/eval-lab.sh`; no snapshot restore, the script runs in the VM) and pulls the alerts and actions from the API. It computes: detection rate, false positives per hour of benign activity, **time to detect**, **time to contain** (until kill), **files encrypted before containment**.
 3. Comparison table: rules only / ML only / rules + ML / + network bonus.
 
 **A4. Stretch: CLEAR experiment (only if A1-A3 are done)**

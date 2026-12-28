@@ -3,9 +3,9 @@
 Hybrid ransomware detection and automated response, built in one week by a team of 3.
 An agent on an Ubuntu VM watches files and processes, a Zeek sensor on the server watches
 SMB traffic, and an engine scores every 10 s window with rules plus an anomaly model
-(Isolation Forest trained on normal activity only). On a high score it suspends, kills,
-quarantines, and isolates, and a dashboard shows the timeline and lets an analyst
-confirm or reverse the actions.
+(Isolation Forest trained on normal activity only). The response follows the risk: suspend at
+medium, then kill and quarantine at high, and network isolation at critical (off by default).
+A dashboard shows the timeline and lets an analyst confirm or reverse the actions.
 
 Full plan: [docs/PLAN.md](docs/PLAN.md) · Architecture: [docs/ransomguard-architecture.png](docs/ransomguard-architecture.png) · Contracts: [docs/CONTRACTS.md](docs/CONTRACTS.md)
 
@@ -15,7 +15,12 @@ Full plan: [docs/PLAN.md](docs/PLAN.md) · Architecture: [docs/ransomguard-archi
 - The agent runs as root. **Test in the VM**, never on your personal laptop with isolation enabled.
 - Quarantine means move and lock, never delete.
 
-## Quick start
+## Run the lab
+
+The whole server side (Samba share, Zeek, sensor, engine, dashboard) starts with one command on
+the PC, and the agent runs as a service in the VM: see [deploy/lab/README.md](deploy/lab/README.md).
+
+## Develop
 
 ```bash
 make install                  # creates .venv and installs requirements-dev.txt
@@ -42,28 +47,14 @@ Evidence) are described in `docs/ENGINE.md`.
 | `config.yaml` | all | Windows, thresholds, URLs, token, paths, allowlists |
 | `agent/` | B | File and process collectors, canaries, `features.py`, client, main loop |
 | `simulator/` | B | `ransim.py` (starter included), `benign.py` |
-| `deploy/` | B | systemd service for the agent |
+| `deploy/` | B | systemd service for the agent, `lab/` (share, Zeek, sensor, engine and dashboard in Docker), Windows install script |
 | `response/` | A | safety checks, suspend/kill, quarantine, isolation, executor |
 | `ml/` | A | baseline recording, Isolation Forest training, `scorer.py`, `model/` |
-| `eval/` | A | scenarios, `run_eval.py`, report tables |
-| `netsensor/` | C | Zeek in Docker, `net_features.py` |
+| `eval/` | A | scenarios, `run_eval.py`, `eval-lab.sh` (whole evaluation from the VM) |
+| `netsensor/` | C | reads Zeek's SMB and DNS logs, `net_features.py` |
 | `engine/` | C | API, rules, fusion, policy, SQLite store |
 | `dashboard/` | C | Streamlit app |
 | `tests/` | all | `unit/`, `contract/`, `e2e/` |
-
-Files that are still `raise NotImplementedError` are placeholders with their owner and
-the function signature the others will call. Replace the body, keep the signature.
-
-## Day 1 checklist (integration point IP1)
-
-- [ ] Create the GitHub repo (private), push this scaffold to `main`, add the two teammates
-- [ ] Turn on branch protection for `main`: pull request required, 1 approval, CI must pass
-- [ ] Fill the real usernames in `.github/CODEOWNERS` and uncomment it
-- [ ] Everyone reads `common/schemas.py` and `docs/CONTRACTS.md`; changes now, not later
-- [ ] Set the real VM IP in `config.yaml` (`hosts:` and `agent.host_id`) and the watch dirs
-- [ ] C: Zeek and Samba running on the server (`netsensor/docker-compose.yml`)
-- [ ] B: Ubuntu 24.04 VM created, host-only network, **snapshot taken**
-- [ ] A: `response/safety.py` and a stub scorer in place (the stub is already in `ml/scorer.py`)
 
 ## Team rules
 

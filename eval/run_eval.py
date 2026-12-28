@@ -1,7 +1,9 @@
 """Owner: A. Runs eval/scenarios.yaml and pulls alerts/actions from the API.
 
-    # on the VICTIM VM, engine running on the server (restore the snapshot between runs):
-    python -m eval.run_eval run --engine-url http://192.168.56.1:8000 --host-id victim-ubuntu \
+    # on the VICTIM VM, engine running on the server. In the lab, bash eval/eval-lab.sh does it all:
+    # one file per run, lab files restored while the agent is stopped. Do NOT restore a VM snapshot
+    # between runs: this script and its results live in that VM.
+    python -m eval.run_eval run --engine-url http://192.168.68.1:8000 --host-id victim-ubuntu \
         --out data/eval/run1.json
     python -m eval.run_eval run --only fast,office --runs 1 --reset soft --out data/eval/quick.json
     python -m eval.run_eval report data/eval/run1.json          # tables (markdown + CSV)
