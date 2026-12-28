@@ -15,6 +15,7 @@ P2 = ProcRef(pid=5555, create_time=90.0, name="python3", exe="/usr/bin/python3",
              cmdline=["python3", "/tmp/rg-eval/ransim.py", "--mode", "fast"], write_bytes=100, files_touched=50)
 BROWSER = ProcRef(pid=777, create_time=0.5, name="firefox", exe="/usr/lib/firefox/firefox", write_bytes=900)
 ATTACK = dict(ext_changes=25, high_entropy_writes=20, ransom_note_seen=True)   # host rules 0.92, risk 0.46
+NO_NOTE = dict(ext_changes=25, high_entropy_writes=20, files_modified=120)     # host rules 0.86, risk 0.43
 AGENT, ANALYST = {"X-RG-Token": "test-token"}, {"X-RG-Token": "analyst-token"}
 
 
@@ -127,11 +128,11 @@ def test_same_process_keeps_one_alert(env):
 # ---------- 3. MEDIUM no longer loops: a resumed process that attacks again is HIGH ----------
 def test_resumed_process_that_attacks_again_is_killed(env):
     pipe, store, clock = env
-    pipe.on_host_features(hf(100, **ATTACK)); run_ladder(pipe, clock)
+    pipe.on_host_features(hf(100, **NO_NOTE)); run_ladder(pipe, clock)
     pipe.on_host_features(hf(110)); pipe.on_host_features(hf(120)); run_ladder(pipe, clock)   # calm: resumed
     first = store.list_alerts()[0]
     assert first.level == Level.MEDIUM and types(store, first.alert_id) == [T.suspend, T.resume]
-    pipe.on_host_features(hf(130, **ATTACK)); run_ladder(pipe, clock)
+    pipe.on_host_features(hf(130, **NO_NOTE)); run_ladder(pipe, clock)
     second = store.list_alerts()[0]
     assert second.alert_id != first.alert_id and second.level == Level.HIGH
     assert any("attacked again after being resumed" in r for r in second.reasons)
@@ -142,11 +143,26 @@ def test_medium_attack_is_not_resumed_again_and_again(env):
     pipe, store, clock = env
     ws = 100
     for _ in range(3):
-        pipe.on_host_features(hf(ws, **ATTACK)); run_ladder(pipe, clock)
+        pipe.on_host_features(hf(ws, **NO_NOTE)); run_ladder(pipe, clock)
         pipe.on_host_features(hf(ws + 10)); pipe.on_host_features(hf(ws + 20)); run_ladder(pipe, clock)
         ws += 30
     all_types = [t for a in store.list_alerts() for t in types(store, a.alert_id)]
     assert all_types.count(T.resume) == 1 and T.kill in all_types
+
+
+def test_attack_that_left_a_ransom_note_stays_suspended(env):
+    """Lab, 2026-12-27 21:52: the share attack was suspended, resumed after 2 calm windows, and
+    encrypted again before it was killed."""
+    pipe, store, clock = env
+    pipe.on_host_features(hf(100, **ATTACK)); run_ladder(pipe, clock)
+    alert = store.list_alerts()[0]
+    assert alert.level == Level.MEDIUM
+    for ws in range(110, 200, 10):
+        pipe.on_host_features(hf(ws)); run_ladder(pipe, clock)
+    assert types(store, alert.alert_id) == [T.suspend]
+    assert store.get_alert(alert.alert_id).status == AlertStatus.contained
+    pipe.verdict(alert.alert_id, "false_positive"); run_ladder(pipe, clock)
+    assert types(store, alert.alert_id) == [T.suspend, T.resume]           # the analyst decides
 
 
 def test_ml_status_is_reported(env, cfg):

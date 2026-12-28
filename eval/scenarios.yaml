@@ -1,5 +1,5 @@
-# Owner: A. Evaluation scenarios (3 runs each). Restore the VM snapshot before each run
-# (or use run_eval.py --reset soft). Placeholders: {attack_root} {benign_root} {repo} {root},
+# Owner: A. Evaluation scenarios (3 runs each). The lab files must be restored before each run:
+# eval/eval-lab.sh does it, or run_eval.py --reset soft. Placeholders: {attack_root} {benign_root} {repo} {root},
 # and {ransim}: a fresh copy of simulator/ransim.py outside the repo for every attack run, so the
 # agent's quarantine moves and locks the copy, never the repo's own simulator/.
 #

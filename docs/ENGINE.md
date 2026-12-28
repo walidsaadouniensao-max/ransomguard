@@ -42,7 +42,7 @@ netsensor:
 
 | Level | Ladder |
 |---|---|
-| MEDIUM | suspend (auto `resume` after 2 calm windows; attacks again after that = HIGH) |
+| MEDIUM | suspend (auto `resume` after 2 calm windows, but never after a ransom note: the analyst decides; attacks again after a resume = HIGH) |
 | HIGH | suspend, kill, quarantine |
 | CRITICAL | suspend, kill, quarantine, isolate |
 
@@ -60,8 +60,7 @@ start-up and `GET /v1/status` reports `ml: stub | off | error | on`; the dashboa
   allowlist, and the steps that were released are queued again.
 - **False positive:** status `false_positive`, not-yet-sent steps are cancelled, `resume` /
   `release_quarantine` / `release_isolation` are queued for what was done, and the target is allowlisted
-  (key = `exe::cmdline`; the plan says binary hash, but HostFeatures carries no hash, so upgrade this when
-  the agent exposes one). `release_isolation` is skipped while another active alert of the host still
+  (key = `exe::cmdline`: HostFeatures carries no binary hash). `release_isolation` is skipped while another active alert of the host still
   needs the isolation.
 - **Release isolation** (`POST /v1/hosts/{id}/release`): same release actions for every open alert of the
   host (one `release_isolation` per host). Isolation in force is always released, even when the alert

@@ -144,3 +144,48 @@ def test_top_procs_use_exact_attribution_when_present(tmp_path):
     assert hf.top_procs[0].pid == 4242
     # no audit events in the window: psutil heuristic (top writer)
     assert build_window([], samples, WS, attr=[]).top_procs[0].name == "chrome"
+
+
+# ---------- rsync: writes .name.XXXXXX, then renames it to name ----------
+def rsync_events(folder, names, ts=WS + 1):
+    """What watchdog reports for `rsync -a src/ folder/` (recorded with rsync 3.2.7)."""
+    out = []
+    for n in names:
+        dest = os.path.join(str(folder), n)
+        tmp = os.path.join(str(folder), "." + n.removeprefix(".") + ".sqGkin")
+        out += [ev("created", tmp, ts=ts), ev("modified", tmp, ts=ts), ev("moved", tmp, dest, ts=ts)]
+    return out
+
+
+def test_rsync_backup_is_new_files_not_extension_changes(tmp_path):
+    names = [f"doc{i}.docx" for i in range(150)] + ["noext", ".hidden.txt"]
+    hf = build_window(rsync_events(tmp_path / "backup", names), [], WS)
+    assert hf.ext_changes == 0
+    assert hf.files_created == 152
+    assert hf.files_modified == 0          # the temp files are new, nothing existing was rewritten
+    assert hf.files_renamed == 0
+
+
+def test_rsync_backup_stays_low_with_the_real_rules():
+    from common.config import load_config
+    from engine.rules import host_rules
+    hf = build_window(rsync_events("/lab/backup", [f"d{i}.docx" for i in range(450)]), [], WS)
+    assert host_rules(hf, load_config())[0] == 0.0
+
+
+def test_ransomware_using_rsync_temp_names_still_counts(tmp_path):
+    a, b = tmp_path / "a.docx", tmp_path / "b.docx"
+    # encrypted copy written like rsync does, then the original is deleted
+    events = rsync_events(tmp_path, ["a.docx.locked"]) + [ev("deleted", a, ts=WS + 2)]
+    # the temp name belongs to another file: a plain rename to a new extension
+    events += [ev("moved", tmp_path / ".b.docx.sqGkin", str(b) + ".locked", ts=WS + 3)]
+    assert build_window(events, [], WS).ext_changes == 2
+
+
+def test_original_moved_to_an_rsync_name_is_not_a_backup(tmp_path):
+    # rename in two steps: the temp file was not written by a copy, it IS the original
+    tmp = tmp_path / ".a.docx.locked.sqGkin"
+    events = [ev("moved", tmp_path / "a.docx", tmp), ev("moved", tmp, tmp_path / "a.docx.locked", ts=WS + 2)]
+    hf = build_window(events, [], WS)
+    assert hf.ext_changes >= 1
+    assert hf.files_renamed == 2

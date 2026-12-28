@@ -73,3 +73,25 @@ def test_failed_post_is_retried(cfg, monkeypatch):
     cfg["netsensor"] = {"grace_seconds": 0}
     sensor.run(cfg, tailer=FakeTailer([[smb(1765000011)]]), loops=3)
     assert len(sent) == 1
+
+
+def run_one_window(cfg, monkeypatch, events):
+    sent = []
+    clock = [1765000019.0]
+    monkeypatch.setattr(sensor, "now_utc", lambda: clock[0])
+    monkeypatch.setattr(sensor, "post", lambda c, nf: sent.append(nf) or True)
+    monkeypatch.setattr(sensor.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + 10))
+    sensor.run(cfg, tailer=FakeTailer([events]), loops=3)
+    return sent
+
+
+def test_unknown_smb_client_is_reported_once_and_not_counted(cfg, monkeypatch, caplog):
+    evs = [smb(1765000011, ip="10.9.9.9"), smb(1765000012, ip="10.9.9.9")]
+    assert run_one_window(cfg, monkeypatch, evs) == []
+    assert len([r for r in caplog.records if "10.9.9.9" in r.getMessage()]) == 1
+
+
+def test_smb_clients_are_counts_any_client_as_the_host(cfg, monkeypatch):
+    cfg["netsensor"] = {"smb_clients_are": next(iter(cfg["hosts"]))}
+    sent = run_one_window(cfg, monkeypatch, [smb(1765000011, ip="10.9.9.9"), smb(1765000012, name="g")])
+    assert [(nf.host_ip, nf.smb_write_ops) for nf in sent] == [("192.168.56.101", 2)]

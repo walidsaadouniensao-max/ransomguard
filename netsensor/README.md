@@ -12,7 +12,11 @@ machine de test -- SMB non chiffré --> partage Samba
                                       netsensor.main -> /v1/net-features
 ```
 
-## État de validation dans cet environnement
+> **Mise à jour du 28 décembre 2026.** Le laboratoire actuel démarre avec `deploy/lab` (voir son README) : Zeek y
+> capture le trafic SMB réel entre la VM et le partage depuis le 22 décembre. L’état ci-dessous date du 16 décembre,
+> avant cette mise en service, et décrit la première machine de C.
+
+## État de validation au 16 décembre 2026
 
 - Kali GNU/Linux Rolling 2026.4, noyau 7.2.15, Python 3.14.10, environnement `.venv`, Make,
   Git et SQLite sont présents. Samba et `smbclient` sont en version 4.25.2; Docker Compose est
