@@ -13,7 +13,10 @@ How each HostFeatures field is computed (events outside the window are ignored):
   ext_changes          renames whose extension changes (report.docx -> report.docx.locked),
                        plus "write new file + delete original" pairs (X.docx deleted and
                        X.docx.locked created in the same folder). Renames FROM a temp
-                       file (~WRL123.tmp -> report.docx, Office "save") are not counted
+                       file (~WRL123.tmp -> report.docx, Office "save") are not counted.
+                       rsync writes .report.docx.Ab12Cd, then renames it to report.docx:
+                       that is ONE created file, not a modification, a rename or an
+                       extension change (a backup used to look like an attack)
   distinct_dirs        distinct parent folders of every path seen
   bytes_written        current size of every file created/modified/renamed-to
   mean_write_entropy   Shannon entropy (bits/byte) of the first 64 KB of up to 20 of those
@@ -86,6 +89,14 @@ def _is_temp(path: str) -> bool:
     return name.startswith("~") or Path(name).suffix.lower() in TEMP_SUFFIXES
 
 
+def _is_rsync_temp(src: str, dest: str) -> bool:
+    """rsync's own temp name for dest: same folder, "." + name + "." + 6 random characters."""
+    if os.path.dirname(src) != os.path.dirname(dest):
+        return False
+    name, _, rnd = os.path.basename(src).rpartition(".")
+    return name == "." + os.path.basename(dest).removeprefix(".") and len(rnd) == 6 and rnd.isalnum()
+
+
 def _ext_changed(src: str, dest: str) -> bool:
     if _is_temp(src):
         return False
@@ -146,6 +157,11 @@ def build_window(events: list, proc_samples: list[ProcRef], window_start: float,
     end = window_start + window_seconds
     evs = sorted((e for e in events if window_start <= e.ts < end), key=lambda e: e.ts)
 
+    # rsync temp file -> the file it becomes. An existing file moved to such a name is no copy.
+    moved_to = {e.dest_path for e in evs if e.kind == "moved"}
+    copies = {e.path: e.dest_path for e in evs if e.kind == "moved" and e.dest_path
+              and e.path not in moved_to and _is_rsync_temp(e.path, e.dest_path)}
+
     created, modified, deleted, moved_src = set(), set(), set(), set()
     dirs, canaries = set(), set()
     written: dict[str, float] = {}  # final path -> last write ts
@@ -157,7 +173,11 @@ def build_window(events: list, proc_samples: list[ProcRef], window_start: float,
             dirs.add(os.path.dirname(p))
             if is_canary(p, canary_names):
                 canaries.add(p)
-        if e.kind == "created":
+        if e.path in copies:                    # one new file, whatever rsync did to write it
+            created.add(copies[e.path])
+            if e.kind == "moved":
+                written[e.dest_path] = e.ts
+        elif e.kind == "created":
             created.add(e.path)
             written[e.path] = e.ts
         elif e.kind == "modified":
